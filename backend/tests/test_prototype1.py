@@ -56,7 +56,7 @@ def test_prototype1_admin_rbac_audit_flow(client, db_session: Session, tenant_da
     permission_response = client.post(
         "/api/v1/rbac/permissions",
         headers=bearer_headers(super_admin),
-        json={"code": "society:read", "module": "society"},
+        json={"code": "property:read", "module": "property"},
     )
     assert role_response.status_code == 201
     assert permission_response.status_code == 201

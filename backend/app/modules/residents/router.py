@@ -9,9 +9,9 @@ from app.core.database import get_db
 from app.core.dependencies import (
     TenantContext,
     get_current_user,
-    get_tenant_context,
     resolve_tenant_context,
 )
+from app.core.rbac import check_tenant_permission, require_permission
 from app.models.user import User
 from app.modules.residents.schemas import (
     EmergencyContactCreate,
@@ -42,7 +42,8 @@ def create_resident(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    resolve_tenant_context(db, current_user, data.society_id)
+    tenant = resolve_tenant_context(db, current_user, data.society_id)
+    check_tenant_permission(db, tenant, "resident:manage")
     return service.create_resident(db, data)
 
 
@@ -51,10 +52,9 @@ def create_resident(
     response_model=List[ResidentResponse],
 )
 def list_residents(
-    society_id: UUID,
     unit_id: Optional[UUID] = Query(default=None),
     db: Session = Depends(get_db),
-    tenant_context: TenantContext = Depends(get_tenant_context),
+    tenant_context: TenantContext = Depends(require_permission("resident:read")),
 ):
     return service.list_residents(db, tenant_context.society_id, unit_id)
 
@@ -71,7 +71,8 @@ def add_family_member(
     current_user: User = Depends(get_current_user),
 ):
     resident = service.get_resident(db, data.resident_id)
-    resolve_tenant_context(db, current_user, resident.society_id)
+    tenant = resolve_tenant_context(db, current_user, resident.society_id)
+    check_tenant_permission(db, tenant, "resident:manage")
     return service.add_family_member(db, data)
 
 
@@ -87,7 +88,8 @@ def add_emergency_contact(
     current_user: User = Depends(get_current_user),
 ):
     resident = service.get_resident(db, data.resident_id)
-    resolve_tenant_context(db, current_user, resident.society_id)
+    tenant = resolve_tenant_context(db, current_user, resident.society_id)
+    check_tenant_permission(db, tenant, "resident:manage")
     return service.add_emergency_contact(db, data)
 
 
@@ -102,7 +104,8 @@ def get_resident(
     current_user: User = Depends(get_current_user),
 ):
     resident = service.get_resident(db, resident_id)
-    resolve_tenant_context(db, current_user, resident.society_id)
+    tenant = resolve_tenant_context(db, current_user, resident.society_id)
+    check_tenant_permission(db, tenant, "resident:read")
     return resident
 
 
@@ -116,7 +119,8 @@ def list_family_members(
     current_user: User = Depends(get_current_user),
 ):
     resident = service.get_resident(db, resident_id)
-    resolve_tenant_context(db, current_user, resident.society_id)
+    tenant = resolve_tenant_context(db, current_user, resident.society_id)
+    check_tenant_permission(db, tenant, "resident:read")
     return service.list_family_members(db, resident_id)
 
 
@@ -130,5 +134,6 @@ def list_emergency_contacts(
     current_user: User = Depends(get_current_user),
 ):
     resident = service.get_resident(db, resident_id)
-    resolve_tenant_context(db, current_user, resident.society_id)
+    tenant = resolve_tenant_context(db, current_user, resident.society_id)
+    check_tenant_permission(db, tenant, "resident:read")
     return service.list_emergency_contacts(db, resident_id)

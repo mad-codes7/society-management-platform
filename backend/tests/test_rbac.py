@@ -339,7 +339,7 @@ def test_permission_from_another_society_is_not_used(
         assert exc.detail == "Not authorized to access this society."
 
 
-def test_building_list_requires_society_read_permission(
+def test_building_list_accepts_property_read_permission(
     client,
     db_session: Session,
     tenant_data,
@@ -349,7 +349,7 @@ def test_building_list_requires_society_read_permission(
 
     permission = create_rbac_permission(
         db_session,
-        "society:read",
+        "property:read",
     )
 
     role = create_rbac_role(
@@ -380,7 +380,7 @@ def test_building_list_requires_society_read_permission(
     assert response.status_code == 200
 
 
-def test_building_list_denies_user_without_society_read_permission(
+def test_building_list_denies_user_without_property_read_permission(
     client,
     tenant_data,
 ) -> None:

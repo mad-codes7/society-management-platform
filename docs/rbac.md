@@ -73,7 +73,7 @@ Example:
 
 @router.get(
     "/societies/{society_id}/buildings",
-    dependencies=[Depends(require_permission("society:read"))],
+    dependencies=[Depends(require_permission("property:read"))],
 )
 
 The permission dependency:
@@ -83,6 +83,53 @@ The permission dependency:
 3. Checks the roles assigned to that membership.
 4. Checks whether one of those roles has the requested permission.
 5. Rejects the request with HTTP 403 when the permission is missing.
+
+When a request body or a stored record supplies the society, resolve the tenant
+with `resolve_tenant_context` and pass the resulting context to
+`check_tenant_permission` before reading child records or writing data.
+
+## Property and resident route authorization
+
+Every route below requires a bearer token for an active account. For a society
+member, the role assignment must be active, currently valid and attached to an
+active, unexpired membership in the target active society. The Platform Super
+Admin account flag grants the existing platform-wide bypass. A membership role
+named Platform Super Admin grants its permissions within that membership.
+
+The matrix references these seeded grants. Custom roles follow the same
+permission checks.
+
+| Permission | Seeded membership roles |
+| --- | --- |
+| `property:read` | Platform Super Admin, Society Admin, Chairman/Secretary, Facility Manager, Security Supervisor, Owner/Resident, Tenant, Auditor/Read-only |
+| `property:manage` | Platform Super Admin, Society Admin, Facility Manager |
+| `resident:read` | Platform Super Admin, Society Admin, Chairman/Secretary, Owner/Resident, Tenant, Family Member, Auditor/Read-only |
+| `resident:manage` | Platform Super Admin, Society Admin |
+
+| Method and route | Tenant source | Permission | Record scope |
+| --- | --- | --- | --- |
+| `POST /api/v1/properties/buildings` | Authorize body `society_id` | `property:manage` | Create the building and generated floors in the authorized society. |
+| `GET /api/v1/properties/societies/{society_id}/buildings` | Authorize path `society_id` | `property:read` | Return buildings in that society. |
+| `GET /api/v1/properties/buildings/{building_id}/floors` | Resolve the stored building's society | `property:read` | Return floors for that building. A missing building returns HTTP 404. |
+| `POST /api/v1/properties/unit-types` | Authorize body `society_id` | `property:manage` | Create the type in the authorized society. |
+| `GET /api/v1/properties/societies/{society_id}/unit-types` | Authorize path `society_id` | `property:read` | Return unit types in that society. |
+| `POST /api/v1/properties/units` | Authorize body `society_id` | `property:manage` | Building and optional unit type must belong to the society. Floor must belong to the building. |
+| `GET /api/v1/properties/societies/{society_id}/units` | Authorize path `society_id` | `property:read` | Limit results to the society even when filtered by building. |
+| `PATCH /api/v1/properties/units/{unit_id}` | Resolve the stored unit's society | `property:manage` | Update that unit. A replacement unit type must belong to the same society. |
+| `POST /api/v1/residents` | Authorize body `society_id` | `resident:manage` | Unit must belong to the society. Safe reuse of a shared person record is an OM-02B requirement. |
+| `GET /api/v1/residents/societies/{society_id}` | Authorize path `society_id` | `resident:read` | Limit results to the society even when filtered by unit. Household and directory field scope are OM-02B requirements. |
+| `POST /api/v1/residents/family-members` | Resolve the society of body `resident_id` | `resident:manage` | Attach the record to that resident. Verify eligibility of an optional linked person in OM-02B. |
+| `POST /api/v1/residents/emergency-contacts` | Resolve the society of body `resident_id` | `resident:manage` | Attach the record to that resident. Verify eligibility of an optional linked person in OM-02B. |
+| `GET /api/v1/residents/{resident_id}` | Resolve the stored resident's society | `resident:read` | Return that resident. Household and response field scope are OM-02B requirements. |
+| `GET /api/v1/residents/{resident_id}/family-members` | Resolve the stored resident's society | `resident:read` | Return family members for that resident. Household authorization is an OM-02B requirement. |
+| `GET /api/v1/residents/{resident_id}/emergency-contacts` | Resolve the stored resident's society | `resident:read` | Return contacts for that resident. Household and sensitive field access are OM-02B requirements. |
+
+OM-02A enforces action and society scope. A member with `resident:read` can still
+read records across households in that society. Before OM-02B, confirm which
+resident, family and emergency-contact fields belong in a society-wide directory
+and which roles need any access beyond their household. Confirm the policy for
+verified shared person linkage and resident self-service with the onboarding
+owner.
 
 ## Tenant-Aware Authorization
 
