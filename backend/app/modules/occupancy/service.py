@@ -166,8 +166,10 @@ class OccupancyService:
         db: Session,
         society_id: UUID,
         occupancy_id: UUID,
+        *,
+        viewer_person_id: UUID | None = None,
     ) -> OccupancyHistory:
-        occupancy = self.repository.get(db, society_id, occupancy_id)
+        occupancy = self.repository.get(db, society_id, occupancy_id, viewer_person_id=viewer_person_id)
         if occupancy is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -181,8 +183,10 @@ class OccupancyService:
         society_id: UUID,
         unit_id: Optional[UUID],
         person_id: Optional[UUID],
+        *,
+        viewer_person_id: UUID | None = None,
     ) -> list[OccupancyHistory]:
-        return self.repository.list(db, society_id, unit_id, person_id)
+        return self.repository.list(db, society_id, unit_id, person_id, viewer_person_id=viewer_person_id)
 
 
 occupancy_service = OccupancyService()

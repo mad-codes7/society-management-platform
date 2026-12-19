@@ -76,13 +76,16 @@ class OccupancyRepository:
         db: Session,
         society_id: UUID,
         occupancy_id: UUID,
+        *,
+        viewer_person_id: UUID | None = None,
     ) -> Optional[OccupancyHistory]:
-        return db.scalar(
-            select(OccupancyHistory).where(
-                OccupancyHistory.society_id == society_id,
-                OccupancyHistory.occupancy_id == occupancy_id,
-            )
+        statement = select(OccupancyHistory).where(
+            OccupancyHistory.society_id == society_id,
+            OccupancyHistory.occupancy_id == occupancy_id,
         )
+        if viewer_person_id is not None:
+            statement = statement.where(OccupancyHistory.person_id == viewer_person_id)
+        return db.scalar(statement)
 
     def list(
         self,
@@ -90,6 +93,8 @@ class OccupancyRepository:
         society_id: UUID,
         unit_id: Optional[UUID],
         person_id: Optional[UUID],
+        *,
+        viewer_person_id: UUID | None = None,
     ) -> list[OccupancyHistory]:
         statement = select(OccupancyHistory).where(
             OccupancyHistory.society_id == society_id
@@ -98,6 +103,8 @@ class OccupancyRepository:
             statement = statement.where(OccupancyHistory.unit_id == unit_id)
         if person_id is not None:
             statement = statement.where(OccupancyHistory.person_id == person_id)
+        if viewer_person_id is not None:
+            statement = statement.where(OccupancyHistory.person_id == viewer_person_id)
         return list(
             db.scalars(
                 statement.order_by(

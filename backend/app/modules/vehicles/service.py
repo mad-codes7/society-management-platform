@@ -204,8 +204,10 @@ class VehicleService:
         db: Session,
         society_id: UUID,
         vehicle_id: UUID,
+        *,
+        viewer_person_id: UUID | None = None,
     ) -> Vehicle:
-        vehicle = self.repository.get(db, society_id, vehicle_id)
+        vehicle = self.repository.get(db, society_id, vehicle_id, viewer_person_id=viewer_person_id)
         if vehicle is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -220,9 +222,11 @@ class VehicleService:
         unit_id: Optional[UUID],
         person_id: Optional[UUID],
         vehicle_status: Optional[str],
+        *,
+        viewer_person_id: UUID | None = None,
     ) -> list[Vehicle]:
         return self.repository.list(
-            db, society_id, unit_id, person_id, vehicle_status
+            db, society_id, unit_id, person_id, vehicle_status, viewer_person_id=viewer_person_id
         )
 
 

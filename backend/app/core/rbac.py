@@ -11,16 +11,16 @@ from app.core.dependencies import TenantContext, get_tenant_context
 from app.models.rbac import Permission, Role, RolePermission, UserRole
 
 
-def check_tenant_permission(
-    db: Session, tenant_context: TenantContext, permission_code: str
-) -> None:
-    """Check an action after the authenticated user's tenant has been resolved."""
+def tenant_permission_codes(
+    db: Session, tenant_context: TenantContext, *permission_codes: str
+) -> set[str]:
+    """Return the requested action grants for an already authorized tenant."""
     # Only the platform-admin path in tenant resolution omits a membership.
     if tenant_context.membership_id is None:
-        return
+        return set(permission_codes)
 
     statement = (
-        select(Permission.permission_id)
+        select(Permission.code)
         .join(
             RolePermission,
             RolePermission.permission_id == Permission.permission_id,
@@ -30,20 +30,28 @@ def check_tenant_permission(
         .where(
             UserRole.membership_id == tenant_context.membership_id,
             Role.is_active.is_(True),
-            Permission.code == permission_code,
+            Permission.code.in_(permission_codes),
             UserRole.status == "ACTIVE",
             UserRole.valid_from <= func.now(),
             (UserRole.valid_to.is_(None) | (UserRole.valid_to > func.now())),
         )
     )
-    if db.scalar(statement) is None:
+    return set(db.scalars(statement))
+
+
+def check_tenant_permission(
+    db: Session, tenant_context: TenantContext, *permission_codes: str
+) -> None:
+    if not set(permission_codes).issubset(
+        tenant_permission_codes(db, tenant_context, *permission_codes)
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Insufficient permissions.",
         )
 
 
-def require_permission(permission_code: str):
+def require_permission(*permission_codes: str):
     """
     Require a permission within the requested society.
 
@@ -56,7 +64,7 @@ def require_permission(permission_code: str):
         tenant_context: TenantContext = Depends(get_tenant_context),
         db: Session = Depends(get_db),
     ):
-        check_tenant_permission(db, tenant_context, permission_code)
+        check_tenant_permission(db, tenant_context, *permission_codes)
         return tenant_context
 
     return permission_dependency

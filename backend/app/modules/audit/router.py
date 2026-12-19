@@ -12,7 +12,7 @@ from app.core.dependencies import (
     get_current_user,
     resolve_tenant_context,
 )
-from app.core.rbac import require_permission
+from app.core.rbac import check_tenant_permission, tenant_permission_codes
 from app.models.user import User
 from app.modules.audit.schemas import AuditLogListResponse
 from app.modules.audit.service import AuditService
@@ -35,11 +35,7 @@ def get_audit_context(
             detail="society_id is required for society-scoped audit access.",
         )
     tenant_context = resolve_tenant_context(db, current_user, society_id)
-    require_permission("audit:read")(
-        society_id=society_id,
-        tenant_context=tenant_context,
-        db=db,
-    )
+    check_tenant_permission(db, tenant_context, "audit:read")
     return tenant_context
 
 
@@ -53,12 +49,16 @@ def list_audit_logs(
     tenant_context: TenantContext | None = Depends(get_audit_context),
 ) -> AuditLogListResponse:
     scoped_society_id = tenant_context.society_id if tenant_context else society_id
+    include_personal_events = tenant_context is None or bool(
+        tenant_permission_codes(db, tenant_context, "resident:manage")
+    )
     logs, total = service.list_logs(
         db,
         society_id=scoped_society_id,
         action=action,
         limit=limit,
         offset=offset,
+        include_personal_events=include_personal_events,
     )
     return AuditLogListResponse(
         items=logs,

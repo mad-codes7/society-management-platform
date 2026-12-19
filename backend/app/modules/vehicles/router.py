@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.dependencies import TenantContext, get_current_user
+from app.core.personal_records import PersonalReadScope, require_personal_read
 from app.core.rbac import require_permission
 from app.models.user import User
 from app.modules.vehicles.schemas import VehicleCreate, VehicleResponse, VehicleUpdate
@@ -30,7 +31,7 @@ def register_vehicle(
     data: VehicleCreate,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
-    tenant_context: TenantContext = Depends(require_permission("property:manage")),
+    tenant_context: TenantContext = Depends(require_permission("property:manage", "resident:manage")),
 ):
     return vehicle_service.register(
         db,
@@ -50,14 +51,15 @@ def list_vehicles(
     person_id: Optional[UUID] = Query(default=None),
     vehicle_status: Optional[str] = Query(default=None, alias="status", max_length=20),
     db: Session = Depends(get_db),
-    tenant_context: TenantContext = Depends(require_permission("property:read")),
+    scope: PersonalReadScope = Depends(require_personal_read("property:read")),
 ):
     return vehicle_service.list(
         db,
-        tenant_context.society_id,
+        scope.society_id,
         unit_id,
         person_id,
         vehicle_status,
+        viewer_person_id=scope.person_id,
     )
 
 
@@ -69,9 +71,11 @@ def get_vehicle(
     society_id: UUID,
     vehicle_id: UUID,
     db: Session = Depends(get_db),
-    tenant_context: TenantContext = Depends(require_permission("property:read")),
+    scope: PersonalReadScope = Depends(require_personal_read("property:read")),
 ):
-    return vehicle_service.get(db, tenant_context.society_id, vehicle_id)
+    return vehicle_service.get(
+        db, scope.society_id, vehicle_id, viewer_person_id=scope.person_id
+    )
 
 
 @router.patch(
@@ -84,7 +88,7 @@ def update_vehicle(
     data: VehicleUpdate,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
-    tenant_context: TenantContext = Depends(require_permission("property:manage")),
+    tenant_context: TenantContext = Depends(require_permission("property:manage", "resident:manage")),
 ):
     return vehicle_service.update(
         db,
@@ -104,7 +108,7 @@ def deactivate_vehicle(
     vehicle_id: UUID,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
-    tenant_context: TenantContext = Depends(require_permission("property:manage")),
+    tenant_context: TenantContext = Depends(require_permission("property:manage", "resident:manage")),
 ):
     return vehicle_service.deactivate(
         db,

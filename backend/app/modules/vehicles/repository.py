@@ -76,13 +76,16 @@ class VehicleRepository:
         db: Session,
         society_id: UUID,
         vehicle_id: UUID,
+        *,
+        viewer_person_id: UUID | None = None,
     ) -> Optional[Vehicle]:
-        return db.scalar(
-            select(Vehicle).where(
-                Vehicle.society_id == society_id,
-                Vehicle.vehicle_id == vehicle_id,
-            )
+        statement = select(Vehicle).where(
+            Vehicle.society_id == society_id,
+            Vehicle.vehicle_id == vehicle_id,
         )
+        if viewer_person_id is not None:
+            statement = statement.where(Vehicle.person_id == viewer_person_id)
+        return db.scalar(statement)
 
     def list(
         self,
@@ -91,12 +94,16 @@ class VehicleRepository:
         unit_id: Optional[UUID],
         person_id: Optional[UUID],
         vehicle_status: Optional[str],
+        *,
+        viewer_person_id: UUID | None = None,
     ) -> list[Vehicle]:
         statement = select(Vehicle).where(Vehicle.society_id == society_id)
         if unit_id is not None:
             statement = statement.where(Vehicle.unit_id == unit_id)
         if person_id is not None:
             statement = statement.where(Vehicle.person_id == person_id)
+        if viewer_person_id is not None:
+            statement = statement.where(Vehicle.person_id == viewer_person_id)
         if vehicle_status is not None:
             statement = statement.where(Vehicle.status == vehicle_status)
         return list(

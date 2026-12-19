@@ -270,6 +270,7 @@ def test_ownership_api_shared_ownership_and_overlap_conflict(
         user,
         society.society_id,
         "property:manage",
+        "resident:manage",
         "property:read",
     )
 
@@ -320,7 +321,7 @@ def test_ownership_api_historical_successor_and_safe_end_update(
     unit = ownership_tenant_data["unit_a"]
     person = ownership_tenant_data["people"][0]
     grant_property_permissions(
-        db_session, user, society.society_id, "property:manage", "property:read"
+        db_session, user, society.society_id, "property:manage", "resident:manage", "property:read"
     )
 
     previous = create_ownership(
@@ -383,7 +384,7 @@ def test_ownership_api_transfer_is_atomic_and_audited(
     unit = ownership_tenant_data["unit_a"]
     people = ownership_tenant_data["people"]
     grant_property_permissions(
-        db_session, user, society.society_id, "property:manage", "property:read"
+        db_session, user, society.society_id, "property:manage", "resident:manage", "property:read"
     )
     original = create_ownership(
         client, user, society.society_id, unit.unit_id, people[0].person_id, "2024-01-01"
@@ -488,7 +489,7 @@ def test_ownership_api_tenant_and_permission_denials(
     assert read_denied.status_code == manage_denied.status_code == 403
 
     grant_property_permissions(
-        db_session, user, society_a.society_id, "property:manage"
+        db_session, user, society_a.society_id, "property:manage", "resident:manage"
     )
     missing_read = client.get(
         f"/api/v1/ownerships/societies/{society_a.society_id}",

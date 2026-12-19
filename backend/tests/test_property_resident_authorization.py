@@ -85,6 +85,9 @@ def test_property_and_resident_routes_require_the_action_permission(
     residents = "/api/v1/residents"
     society_properties = f"{properties}/societies/{society_id}"
     resident_detail = f"{residents}/{resident_id}"
+    # Direct resident IDs conceal records when the caller cannot access the parent.
+    resident_detail_read = resident_read if resident_read == 401 or resident_write == 201 else 404
+    contact_write = 404 if resident_write == 403 else resident_write
     requests = [
         ("GET", f"{society_properties}/buildings", None, property_read),
         ("GET", f"{properties}/buildings/{building_id}/floors", None, property_read),
@@ -105,9 +108,9 @@ def test_property_and_resident_routes_require_the_action_permission(
             200 if property_write == 201 else property_write,
         ),
         ("GET", f"{residents}/societies/{society_id}", None, resident_read),
-        ("GET", resident_detail, None, resident_read),
-        ("GET", f"{resident_detail}/family-members", None, resident_read),
-        ("GET", f"{resident_detail}/emergency-contacts", None, resident_read),
+        ("GET", resident_detail, None, resident_detail_read),
+        ("GET", f"{resident_detail}/family-members", None, resident_detail_read),
+        ("GET", f"{resident_detail}/emergency-contacts", None, resident_detail_read),
         (
             "POST", residents,
             {
@@ -116,10 +119,10 @@ def test_property_and_resident_routes_require_the_action_permission(
             },
             resident_write,
         ),
-        ("POST", f"{residents}/family-members", {"resident_id": resident_id, "relationship": "SPOUSE"}, resident_write),
+        ("POST", f"{residents}/family-members", {"resident_id": resident_id, "relationship": "SPOUSE"}, contact_write),
         (
             "POST", f"{residents}/emergency-contacts",
-            {"resident_id": resident_id, "name": "Emergency Contact"}, resident_write,
+            {"resident_id": resident_id, "name": "Emergency Contact"}, contact_write,
         ),
     ]
 

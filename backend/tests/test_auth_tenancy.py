@@ -351,7 +351,8 @@ def test_resident_contact_api_rejects_cross_society_resident(
         },
     )
 
-    assert response.status_code == 403
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Resident not found."
 
 
 def test_member_can_access_society_a_protected_data(
@@ -504,7 +505,8 @@ def test_object_id_routes_check_tenant_before_returning_or_mutating(
 
     assert floors.status_code == 403
     assert unit_update.status_code == 403
-    assert resident_detail.status_code == 403
+    assert resident_detail.status_code == 404
+    assert resident_detail.json()["detail"] == "Resident not found."
 
 
 def test_body_society_ids_are_validated_before_create(

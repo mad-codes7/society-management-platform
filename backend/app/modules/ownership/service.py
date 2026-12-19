@@ -308,8 +308,10 @@ class OwnershipService:
         db: Session,
         society_id: UUID,
         ownership_id: UUID,
+        *,
+        viewer_person_id: UUID | None = None,
     ) -> Ownership:
-        ownership = self.repository.get(db, society_id, ownership_id)
+        ownership = self.repository.get(db, society_id, ownership_id, viewer_person_id=viewer_person_id)
         if ownership is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -323,8 +325,10 @@ class OwnershipService:
         society_id: UUID,
         unit_id: Optional[UUID],
         person_id: Optional[UUID],
+        *,
+        viewer_person_id: UUID | None = None,
     ) -> list[Ownership]:
-        return self.repository.list(db, society_id, unit_id, person_id)
+        return self.repository.list(db, society_id, unit_id, person_id, viewer_person_id=viewer_person_id)
 
 
 ownership_service = OwnershipService()

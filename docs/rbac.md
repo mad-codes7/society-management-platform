@@ -92,12 +92,14 @@ with `resolve_tenant_context` and pass the resulting context to
 
 Every route below requires a bearer token for an active account. For a society
 member, the role assignment must be active, currently valid and attached to an
-active, unexpired membership in the target active society. The Platform Super
+active membership whose start and end dates cover the current time in the
+target active society. The Platform Super
 Admin account flag grants the existing platform-wide bypass. A membership role
 named Platform Super Admin grants its permissions within that membership.
 
 The matrix references these seeded grants. Custom roles follow the same
-permission checks.
+permission checks. The seed matches built-in roles by stable code. Runtime
+authorization uses effective grants from the selected membership.
 
 | Permission | Seeded membership roles |
 | --- | --- |
@@ -116,20 +118,77 @@ permission checks.
 | `POST /api/v1/properties/units` | Authorize body `society_id` | `property:manage` | Building and optional unit type must belong to the society. Floor must belong to the building. |
 | `GET /api/v1/properties/societies/{society_id}/units` | Authorize path `society_id` | `property:read` | Limit results to the society even when filtered by building. |
 | `PATCH /api/v1/properties/units/{unit_id}` | Resolve the stored unit's society | `property:manage` | Update that unit. A replacement unit type must belong to the same society. |
-| `POST /api/v1/residents` | Authorize body `society_id` | `resident:manage` | Unit must belong to the society. Safe reuse of a shared person record is an OM-02B requirement. |
-| `GET /api/v1/residents/societies/{society_id}` | Authorize path `society_id` | `resident:read` | Limit results to the society even when filtered by unit. Household and directory field scope are OM-02B requirements. |
-| `POST /api/v1/residents/family-members` | Resolve the society of body `resident_id` | `resident:manage` | Attach the record to that resident. Verify eligibility of an optional linked person in OM-02B. |
-| `POST /api/v1/residents/emergency-contacts` | Resolve the society of body `resident_id` | `resident:manage` | Attach the record to that resident. Verify eligibility of an optional linked person in OM-02B. |
-| `GET /api/v1/residents/{resident_id}` | Resolve the stored resident's society | `resident:read` | Return that resident. Household and response field scope are OM-02B requirements. |
-| `GET /api/v1/residents/{resident_id}/family-members` | Resolve the stored resident's society | `resident:read` | Return family members for that resident. Household authorization is an OM-02B requirement. |
-| `GET /api/v1/residents/{resident_id}/emergency-contacts` | Resolve the stored resident's society | `resident:read` | Return contacts for that resident. Household and sensitive field access are OM-02B requirements. |
+| `POST /api/v1/residents` | Authorize body `society_id` | `resident:manage` | Unit must belong to the society. Creates a person without reusing or editing a matching identity. |
+| `GET /api/v1/residents/societies/{society_id}` | Authorize path `society_id` | `resident:read` | Self-service sees its own active resident rows. Add `resident:manage` for society-wide results. |
+| `POST /api/v1/residents/family-members` | Resolve the society of body `resident_id` | `resident:manage` | Attach an unlinked family row to the authorized resident. |
+| `POST /api/v1/residents/emergency-contacts` | Resolve the society of body `resident_id` | `resident:manage` | Attach an unlinked emergency contact to the authorized resident. |
+| `GET /api/v1/residents/{resident_id}` | Resolve the stored resident's society | `resident:read` | Self-service sees its own active resident profile. Add `resident:manage` for society-wide access. |
+| `GET /api/v1/residents/{resident_id}/family-members` | Resolve the stored resident's society | `resident:read` | Scope to the authorized parent. In self-service, linked global person IDs are null. |
+| `GET /api/v1/residents/{resident_id}/emergency-contacts` | Resolve the stored resident's society | `resident:read` | Scope to the authorized parent. Self-service may read its own contact snapshots with linked global person IDs set to null. |
 
-OM-02A enforces action and society scope. A member with `resident:read` can still
-read records across households in that society. Before OM-02B, confirm which
-resident, family and emergency-contact fields belong in a society-wide directory
-and which roles need any access beyond their household. Confirm the policy for
-verified shared person linkage and resident self-service with the onboarding
-owner.
+## Personal record authorization
+
+Every request applies three checks in order. Authenticate the account and
+authorize the selected society, evaluate the action grants within that
+membership, then restrict the database query to eligible records. The explicit
+platform account flag bypasses society membership and role grants. Global person
+linking restrictions also apply to platform operators.
+
+The routes below use `/api/v1/{resource}/societies/{society_id}`. Each detail,
+update or transition adds its record UUID to that path. Self-service uses
+`resident:read` and the active person attached to the authenticated account.
+All writes are administrative.
+
+| Resource and operation | Society-wide grants | Self-service record predicate and projection |
+| --- | --- | --- |
+| `occupancies` GET list/detail | `resident:read` + `resident:manage` | Occupancy names the caller as its person. |
+| `occupancies` POST check-in, POST `/{id}/check-out` | `resident:manage` | Unavailable. |
+| `ownerships` GET list/detail | `property:read` + `resident:manage` | Ownership names the caller as its owner. Another person's share in the same unit stays private. |
+| `ownerships` POST create, PATCH detail, POST `/{id}/transfer` | `property:manage` + `resident:manage` | Unavailable. |
+| `leases` GET list/detail | `property:read` + `resident:manage` | Lease names the caller as tenant or lessor. The other party's person ID is null. A tenant filter for another person returns an empty list. |
+| `leases` POST create, PATCH detail, POST `/{id}/end` | `property:manage` + `resident:manage` | Unavailable. |
+| `vehicles` GET list/detail | `property:read` + `resident:manage` | Vehicle names the caller as its person. Unit-only vehicles and other people's vehicles stay private. |
+| `vehicles` POST register, PATCH detail, POST `/{id}/deactivate` | `property:manage` + `resident:manage` | Unavailable. |
+| `GET /api/v1/audit-logs` | `audit:read` + `resident:manage` for all society events | `audit:read` alone sees society and RBAC configuration events only. Excluded personal events are also excluded from totals. |
+
+An active resident relationship links a person to their own address and profile.
+Sharing a unit, an existing family link, or the family app-access flag gives no
+right to the host's profile, contacts, or records. Family members with a direct
+personal record may read that record under the same self-service rules. Guards,
+security supervisors, facility managers and finance staff have no seeded
+personal access. Auditors and committee readers can use their existing
+`resident:read` grant only for directly linked personal records. The admin scope
+requires the grants in the matrix regardless of role title.
+
+HTTP 401 means the account could not be authenticated. HTTP 403 means the
+explicit society or action is unauthorized. Direct resident UUID routes return
+the same HTTP 404 for a missing resident or an inaccessible one, including
+contact writes. History detail routes return HTTP 404 when an ID is absent from
+the authorized society and person query. List filters intersect with record
+scope and return an empty list when no rows are visible.
+
+### Person registration and linking
+
+Resident creation checks normalized email and phone against known contact
+records. A collision returns a generic HTTP 409 for verified identity review.
+The endpoint never changes an existing person or attaches a new resident to one
+on the strength of overlapping contact details. Family and emergency-contact
+creation reject any supplied global `person_id` with the same HTTP 404.
+Existing contact links are preserved, and unlinked entries remain supported.
+
+Staff directory access is purpose-specific. Phase 1 grants no general staff
+directory or extra fields. Any approved staff workflow needs its own permission,
+record filters and minimum-field response. Dependent delegation is denied until
+the relationship, consent, scope, expiry and revocation have been verified.
+
+Existing-person linkage belongs to verified onboarding. Contact matches never
+merge identities, authorize a link or update an existing person. Shared contact
+details can be legitimate, so there is no global contact uniqueness constraint.
+The existing collision check can signal that a contact requires review to an
+authorized writer. It is not an identity proof or a cross-workflow concurrency
+guarantee. Onboarding must define proof, approval, transactional duplicate and
+retry handling, and reconciliation of legacy links and move-in/move-out status
+before it grants household delegation or creates an existing-person link.
 
 ## Tenant-Aware Authorization
 

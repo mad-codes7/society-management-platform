@@ -82,6 +82,7 @@ class AuthRepository:
             .where(
                 SocietyMembership.user_id == user_id,
                 SocietyMembership.status == "ACTIVE",
+                SocietyMembership.joined_at <= func.now(),
                 (SocietyMembership.left_at.is_(None) | (SocietyMembership.left_at > func.now())),
             )
             .order_by(SocietyMembership.created_at)
@@ -98,6 +99,7 @@ class AuthRepository:
             SocietyMembership.user_id == user_id,
             SocietyMembership.society_id == society_id,
             SocietyMembership.status == "ACTIVE",
+            SocietyMembership.joined_at <= func.now(),
             (SocietyMembership.left_at.is_(None) | (SocietyMembership.left_at > func.now())),
         )
         return db.scalar(statement)
