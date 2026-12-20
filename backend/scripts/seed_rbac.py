@@ -102,12 +102,12 @@ PERMISSIONS = [
     },
     {
         "code": "resident:read",
-        "description": "View resident master data.",
+        "description": "Read personally linked records. Society-wide reads require resident:manage.",
         "module": "residents",
     },
     {
         "code": "resident:manage",
-        "description": "Manage resident master data.",
+        "description": "Manage resident records and authorize society-wide personal record scope.",
         "module": "residents",
     },
     {
@@ -150,7 +150,7 @@ def seed_roles(db) -> dict[str, Role]:
 
     for role_data in ROLES:
         role = db.scalar(
-            select(Role).where(Role.name == role_data["name"])
+            select(Role).where(Role.code == role_data["code"])
         )
 
         if role is None:
@@ -161,7 +161,7 @@ def seed_roles(db) -> dict[str, Role]:
         else:
             print(f"Role already exists: {role.name}")
 
-        roles[role.name] = role
+        roles[role_data["name"]] = role
 
     return roles
 

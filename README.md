@@ -4,19 +4,24 @@ Backend foundation for the Society Management Platform, developed as an
 API-first modular monolith using FastAPI, SQLAlchemy, PostgreSQL and
 Alembic.
 
-## Prototype 1 Backend
+## Phase 1 backend status
 
-Prototype 1 covers:
+- Society and property management, resident and contact records, occupancy,
+  ownership, leases and vehicles have authenticated APIs.
+- Tenant and action-level permissions protect property and resident workflows.
+  Personal record access is scoped to verified relationships. Login supports
+  revocable sessions with rotating refresh tokens.
+- Property and resident writes record audits in the same transaction. Check-in
+  and checkout synchronize resident and unit status while preserving history.
 
--   Platform Super Admin authentication
--   Society creation and management
--   Society Admin creation and assignment
--   Role and permission management
--   Tenant-aware authorization
--   Audit logging and audit-log retrieval
--   Authorized and unauthorized API requests
+The last complete local backend run passed **136 tests** at the OM-02C
+baseline. The subsequent OM-03A/B targeted run passed **37 tests**. See
+[PROGRESS.md](PROGRESS.md) for verification scope and hosted regression status.
 
-The backend is documented through FastAPI Swagger/OpenAPI.
+Phase 1 still requires verified onboarding and approval, controlled review of
+legacy occupancy discrepancies, and two-society integration and stakeholder UAT.
+See the [onboarding handoff for Madhur](docs/rbac.md#onboarding-handoff-for-madhur)
+and the [legacy occupancy reconciliation policy](docs/phase1-migration-runbook.md#legacy-occupancy-reconciliation).
 
 ## Setup
 
@@ -32,6 +37,9 @@ docker compose up -d db
 
 Create or configure `backend/.env` with the required database URL and
 `JWT_SECRET_KEY`.
+
+See the [authentication and session contract](docs/authentication.md) for
+refresh, logout, configuration and Flutter and Next.js integration.
 
 From the `backend` directory:
 
@@ -77,8 +85,9 @@ Start PostgreSQL:
 docker compose up -d db
 ```
 
-Configure the normal and test database URLs using
-`backend/.env.test.example`.
+Use [`backend/.env.example`](backend/.env.example) as the configuration template.
+Set `DATABASE_URL` and the signing key for local development, and export
+`TEST_DATABASE_URL` in the test process.
 
 From `backend`:
 
@@ -116,15 +125,9 @@ downgrade is provided. See the
 [Phase 1 V2 migration runbook](./docs/phase1-migration-runbook.md) for clean
 installation, backup, rollback, test database safety, and deployment checks.
 
-The PostgreSQL test suite includes migration upgrade regressions and
-database integrity checks. See [PROGRESS.md](./PROGRESS.md) for the latest
-successful GitHub Actions result and local verification status. These checks
-do not imply Phase 1 completion or sign-off.
-
-The latest successful run currently recorded is
-[Backend tests run #30](https://github.com/mad-codes7/society-management-platform/actions/runs/39628797170):
-**52 passed, 1 warning**. It predates the current worktree changes and does
-not verify them.
+The PostgreSQL test suite includes migration upgrade regressions and database
+integrity checks. See [PROGRESS.md](PROGRESS.md) for results and remaining
+acceptance work.
 
 ## Architecture
 

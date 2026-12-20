@@ -79,13 +79,19 @@ class OwnershipRepository:
         db: Session,
         society_id: UUID,
         ownership_id: UUID,
+        *,
+        viewer_person_id: UUID | None = None,
+        for_update: bool = False,
     ) -> Optional[Ownership]:
-        return db.scalar(
-            select(Ownership).where(
-                Ownership.society_id == society_id,
-                Ownership.ownership_id == ownership_id,
-            )
+        statement = select(Ownership).where(
+            Ownership.society_id == society_id,
+            Ownership.ownership_id == ownership_id,
         )
+        if viewer_person_id is not None:
+            statement = statement.where(Ownership.person_id == viewer_person_id)
+        if for_update:
+            statement = statement.with_for_update(key_share=True).execution_options(populate_existing=True)
+        return db.scalar(statement)
 
     def list(
         self,
@@ -93,12 +99,16 @@ class OwnershipRepository:
         society_id: UUID,
         unit_id: Optional[UUID],
         person_id: Optional[UUID],
+        *,
+        viewer_person_id: UUID | None = None,
     ) -> list[Ownership]:
         statement = select(Ownership).where(Ownership.society_id == society_id)
         if unit_id is not None:
             statement = statement.where(Ownership.unit_id == unit_id)
         if person_id is not None:
             statement = statement.where(Ownership.person_id == person_id)
+        if viewer_person_id is not None:
+            statement = statement.where(Ownership.person_id == viewer_person_id)
         return list(
             db.scalars(
                 statement.order_by(

@@ -30,7 +30,7 @@ class LeaseResponse(BaseModel):
     lease_id: UUID
     society_id: UUID
     unit_id: UUID
-    tenant_person_id: UUID
+    tenant_person_id: UUID | None
     owner_person_id: Optional[UUID]
     lease_start: date
     lease_end: Optional[date]

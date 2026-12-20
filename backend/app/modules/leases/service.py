@@ -173,7 +173,7 @@ class LeaseService:
         data: LeaseUpdate,
         actor_user_id: UUID,
     ) -> Lease:
-        lease = self.repository.get(db, society_id, lease_id)
+        lease = self.repository.get(db, society_id, lease_id, for_update=True)
         if lease is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -248,7 +248,7 @@ class LeaseService:
         lease_end_value: str,
         actor_user_id: UUID,
     ) -> Lease:
-        lease = self.repository.get(db, society_id, lease_id)
+        lease = self.repository.get(db, society_id, lease_id, for_update=True)
         if lease is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -302,8 +302,10 @@ class LeaseService:
         db: Session,
         society_id: UUID,
         lease_id: UUID,
+        *,
+        viewer_person_id: UUID | None = None,
     ) -> Lease:
-        lease = self.repository.get(db, society_id, lease_id)
+        lease = self.repository.get(db, society_id, lease_id, viewer_person_id=viewer_person_id)
         if lease is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -317,8 +319,10 @@ class LeaseService:
         society_id: UUID,
         unit_id: Optional[UUID],
         tenant_person_id: Optional[UUID],
+        *,
+        viewer_person_id: UUID | None = None,
     ) -> list[Lease]:
-        return self.repository.list(db, society_id, unit_id, tenant_person_id)
+        return self.repository.list(db, society_id, unit_id, tenant_person_id, viewer_person_id=viewer_person_id)
 
 
 lease_service = LeaseService()

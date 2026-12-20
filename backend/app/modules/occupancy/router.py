@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.dependencies import TenantContext, get_current_user
+from app.core.personal_records import PersonalReadScope, require_personal_read
 from app.core.rbac import require_permission
 from app.models.user import User
 from app.modules.occupancy.schemas import (
@@ -74,13 +75,14 @@ def list_occupancies(
     unit_id: Optional[UUID] = Query(default=None),
     person_id: Optional[UUID] = Query(default=None),
     db: Session = Depends(get_db),
-    tenant_context: TenantContext = Depends(require_permission("resident:read")),
+    scope: PersonalReadScope = Depends(require_personal_read("resident:read")),
 ):
     return occupancy_service.list(
         db,
-        tenant_context.society_id,
+        scope.society_id,
         unit_id,
         person_id,
+        viewer_person_id=scope.person_id,
     )
 
 
@@ -92,6 +94,8 @@ def get_occupancy(
     society_id: UUID,
     occupancy_id: UUID,
     db: Session = Depends(get_db),
-    tenant_context: TenantContext = Depends(require_permission("resident:read")),
+    scope: PersonalReadScope = Depends(require_personal_read("resident:read")),
 ):
-    return occupancy_service.get(db, tenant_context.society_id, occupancy_id)
+    return occupancy_service.get(
+        db, scope.society_id, occupancy_id, viewer_person_id=scope.person_id
+    )

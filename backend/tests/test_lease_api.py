@@ -40,7 +40,7 @@ def test_lease_api_uses_alembic_exclusion_constraint(engine) -> None:
             )
         )
 
-    assert revision == "f1a2b3c4d5e6"
+    assert revision == "0ce6915ab2df"
     assert constraint is not None
     assert "unit_id WITH =" in constraint
     assert "daterange(lease_start, COALESCE(lease_end, 'infinity'::date), '[]'::text) WITH &&" in constraint
@@ -212,6 +212,7 @@ def test_lease_api_create_list_detail_and_overlap_conflict(
         user,
         society.society_id,
         "property:manage",
+        "resident:manage",
         "property:read",
     )
 
@@ -296,6 +297,7 @@ def test_lease_api_inclusive_successor_and_end_update(
         user,
         society.society_id,
         "property:manage",
+        "resident:manage",
         "property:read",
     )
 
@@ -402,6 +404,7 @@ def test_lease_api_invalid_dates_and_tenant_scoping(
         user,
         society_a.society_id,
         "property:manage",
+        "resident:manage",
         "property:read",
     )
 
@@ -459,7 +462,7 @@ def test_lease_api_requires_read_and_manage_permissions(
     assert read_denied.status_code == manage_denied.status_code == 403
 
     grant_property_permissions(
-        db_session, user, society.society_id, "property:manage"
+        db_session, user, society.society_id, "property:manage", "resident:manage"
     )
     missing_read = client.get(
         f"/api/v1/leases/societies/{society.society_id}",

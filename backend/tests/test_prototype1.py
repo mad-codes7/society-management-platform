@@ -56,7 +56,7 @@ def test_prototype1_admin_rbac_audit_flow(client, db_session: Session, tenant_da
     permission_response = client.post(
         "/api/v1/rbac/permissions",
         headers=bearer_headers(super_admin),
-        json={"code": "society:read", "module": "society"},
+        json={"code": "property:read", "module": "property"},
     )
     assert role_response.status_code == 201
     assert permission_response.status_code == 201
@@ -225,7 +225,7 @@ def test_audit_read_is_authorized_paginated_and_tenant_scoped(
     assert client.get("/api/v1/audit-logs").status_code == 401
 
 
-def test_admin_audit_snapshot_contains_all_changed_fields(
+def test_admin_audit_records_changed_fields_without_personal_values(
     client, db_session: Session, tenant_data
 ) -> None:
     response, _ = create_society_admin(client, tenant_data["super_admin"])
@@ -253,15 +253,17 @@ def test_admin_audit_snapshot_contains_all_changed_fields(
     audit = db_session.query(AuditLog).filter_by(
         action="society_admin_updated", entity_id=user_id
     ).one()
-    assert audit.before_data["is_active"] is True
-    assert audit.after_data["email"] == updated.json()["email"]
-    assert audit.after_data["first_name"] == "Updated"
-    assert audit.after_data["last_name"] == "Admin"
-    assert audit.after_data["phone"] == "5551234567"
-    assert audit.after_data["gender"] == "OTHER"
-    assert audit.after_data["date_of_birth"] == "1990-01-02"
-    assert audit.after_data["is_active"] is False
-    assert "password" not in str(audit.after_data).lower()
+    assert audit.society_id is None
+    assert audit.before_data == {"is_active": True}
+    assert audit.after_data == {
+        "is_active": False,
+        "changed_fields": ["date_of_birth", "email", "full_name", "gender", "is_active", "mobile"],
+        "sessions_revoked": True,
+    }
+    assert updated.json()["person"]["full_name"] == "Updated Admin"
+    assert updated.json()["person"]["mobile"] == "5551234567"
+    assert updated.json()["person"]["gender"] == "OTHER"
+    assert updated.json()["person"]["date_of_birth"] == "1990-01-02"
     assert client.get(
         "/api/v1/auth/me", headers=bearer_headers(db_session.get(User, user_id))
     ).status_code == 401

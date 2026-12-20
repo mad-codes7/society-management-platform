@@ -181,6 +181,7 @@ def test_vehicle_api_register_duplicate_and_list_detail(
         user,
         vehicle_tenant_data["membership"],
         "property:manage",
+        "resident:manage",
         "property:read",
     )
 
@@ -241,7 +242,7 @@ def test_vehicle_api_validates_associations_and_updates(
     user = vehicle_tenant_data["user"]
     society = vehicle_tenant_data["society_a"]
     grant_property_permissions(
-        db, user, vehicle_tenant_data["membership"], "property:manage"
+        db, user, vehicle_tenant_data["membership"], "property:manage", "resident:manage"
     )
 
     invalid_pair = register_vehicle(
@@ -321,6 +322,7 @@ def test_vehicle_api_deactivation_history_and_audit(
         user,
         vehicle_tenant_data["membership"],
         "property:manage",
+        "resident:manage",
         "property:read",
     )
     created = register_vehicle(
@@ -411,7 +413,7 @@ def test_vehicle_api_cross_society_and_permission_denials(
     assert no_read.status_code == no_manage.status_code == 403
 
     grant_property_permissions(
-        db, user, vehicle_tenant_data["membership"], "property:manage"
+        db, user, vehicle_tenant_data["membership"], "property:manage", "resident:manage"
     )
     missing_read = client.get(
         f"/api/v1/vehicles/societies/{society_a.society_id}",

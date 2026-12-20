@@ -14,7 +14,7 @@
    alembic upgrade head
    ```
 
-4. Verify that Alembic reports the current head as `f1a2b3c4d5e6`, then run
+4. Verify that Alembic reports the current head as `0ce6915ab2df`, then run
    the PostgreSQL test suite against a dedicated test database as described
    below.
 
@@ -73,6 +73,29 @@ the last day of the occupancy, lease, or ownership period. A successor period
 for the same applicable unit/person begins on the following day. For example,
 if a lease ends on June 30, the next non-overlapping lease can start July 1.
 
+## Legacy occupancy reconciliation
+
+Preserve occupancy history, resident relationships, and vehicle associations.
+Use a read-only, society-scoped report to identify units whose occupancy status
+disagrees with active resident relationships, open periods without a matching
+person and unit relationship, multiple open periods for the same person and
+unit, and paired vehicles whose resident is inactive. Keep the report restricted
+to authorized reviewers. Include society, unit and record IDs, the discrepancy,
+and relevant dates. Exclude names and contact details.
+
+An authorized society operator and a technical reviewer verify the dates,
+relationships and source evidence before correcting a case. First confirm a
+restorable backup and rehearse on a sanitized copy. Use the normal scoped API
+where it can represent the correction. For cases requiring a maintenance
+transaction, approve the exact records and intended changes first, preserve
+historical records, and capture actor, reason and before/after state in a
+restricted audit trail. Rerun the report to verify the correction. Keep
+ambiguous cases open for review.
+
+Automatic cleanup, hard deletes, contact-based identity merging, historical
+rewrites and blind status resets are prohibited. This policy requires no new
+database migration.
+
 ## Deployment verification checklist
 
 - [ ] Confirm the target database and PostgreSQL version; verify `btree_gist`
@@ -80,11 +103,15 @@ if a lease ends on June 30, the next non-overlapping lease can start July 1.
 - [ ] Verify the pre-migration backup is complete and restorable.
 - [ ] Review migration preconditions and resolve any reported data conflicts.
 - [ ] Apply `alembic upgrade head` once during the deployment.
-- [ ] Confirm the Alembic revision is `f1a2b3c4d5e6`.
+- [ ] Confirm the Alembic revision is `0ce6915ab2df`.
 - [ ] Verify the active occupancy exclusion is person-and-unit scoped and that
       the legacy unit-only constraint is absent.
 - [ ] Verify aggregate ownership-share validation and its database triggers
       are installed.
+- [ ] Coordinate API worker cutover and client sign-in using the
+      [authentication contract](authentication.md). Downgrading the session
+      revision drops live session state. Rotate the signing key before
+      resuming traffic if rolling back to a version that accepts legacy tokens.
 - [ ] Run deployment smoke checks and confirm application health before
       restoring normal traffic.
 - [ ] If rollback is required, restore the verified pre-migration backup;

@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.security import normalize_email
 from app.models.person import Person
+from app.models.society import Society
 from app.models.user import SocietyMembership, User
 
 
@@ -19,6 +20,9 @@ class AuthRepository:
 
     def get_user_by_id(self, db: Session, user_id: UUID) -> Optional[User]:
         return db.get(User, user_id)
+
+    def lock_user(self, db: Session, user_id: UUID) -> User | None:
+        return db.get(User, user_id, with_for_update=True, populate_existing=True)
 
     def get_membership_by_id(
         self, db: Session, membership_id: UUID
@@ -79,9 +83,12 @@ class AuthRepository:
     ) -> list[SocietyMembership]:
         statement = (
             select(SocietyMembership)
+            .join(Society, Society.society_id == SocietyMembership.society_id)
             .where(
                 SocietyMembership.user_id == user_id,
+                Society.status == "ACTIVE",
                 SocietyMembership.status == "ACTIVE",
+                SocietyMembership.joined_at <= func.now(),
                 (SocietyMembership.left_at.is_(None) | (SocietyMembership.left_at > func.now())),
             )
             .order_by(SocietyMembership.created_at)
@@ -98,6 +105,7 @@ class AuthRepository:
             SocietyMembership.user_id == user_id,
             SocietyMembership.society_id == society_id,
             SocietyMembership.status == "ACTIVE",
+            SocietyMembership.joined_at <= func.now(),
             (SocietyMembership.left_at.is_(None) | (SocietyMembership.left_at > func.now())),
         )
         return db.scalar(statement)

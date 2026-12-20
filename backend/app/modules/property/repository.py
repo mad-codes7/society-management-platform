@@ -2,10 +2,11 @@ from __future__ import annotations
 from typing import Optional, List
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.orm import Session
 
 from app.models.property import Building, Floor, Unit, UnitType
+from app.models.person import Resident
 
 
 class PropertyRepository:
@@ -61,6 +62,21 @@ class PropertyRepository:
 
     def get_unit_by_id(self, db: Session, unit_id: UUID) -> Optional[Unit]:
         return db.get(Unit, unit_id)
+
+    def lock_unit(self, db: Session, society_id: UUID, unit_id: UUID) -> Unit | None:
+        return db.scalar(
+            select(Unit)
+            .where(Unit.society_id == society_id, Unit.unit_id == unit_id)
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
+        )
+
+    def has_active_residents(self, db: Session, unit: Unit) -> bool:
+        return bool(db.scalar(select(exists().where(
+            Resident.society_id == unit.society_id,
+            Resident.unit_id == unit.unit_id,
+            Resident.status == "ACTIVE",
+        ))))
 
     def list_units_by_society(self, db: Session, society_id: UUID, building_id: Optional[UUID] = None) -> List[Unit]:
         query = select(Unit).where(Unit.society_id == society_id)

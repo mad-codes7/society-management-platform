@@ -70,13 +70,19 @@ class LeaseRepository:
         db: Session,
         society_id: UUID,
         lease_id: UUID,
+        *,
+        viewer_person_id: UUID | None = None,
+        for_update: bool = False,
     ) -> Optional[Lease]:
-        return db.scalar(
-            select(Lease).where(
-                Lease.society_id == society_id,
-                Lease.lease_id == lease_id,
-            )
+        statement = select(Lease).where(
+            Lease.society_id == society_id,
+            Lease.lease_id == lease_id,
         )
+        if viewer_person_id is not None:
+            statement = statement.where((Lease.tenant_person_id == viewer_person_id) | (Lease.owner_person_id == viewer_person_id))
+        if for_update:
+            statement = statement.with_for_update(key_share=True).execution_options(populate_existing=True)
+        return db.scalar(statement)
 
     def list(
         self,
@@ -84,12 +90,19 @@ class LeaseRepository:
         society_id: UUID,
         unit_id: Optional[UUID],
         tenant_person_id: Optional[UUID],
+        *,
+        viewer_person_id: UUID | None = None,
     ) -> list[Lease]:
         statement = select(Lease).where(Lease.society_id == society_id)
         if unit_id is not None:
             statement = statement.where(Lease.unit_id == unit_id)
         if tenant_person_id is not None:
             statement = statement.where(Lease.tenant_person_id == tenant_person_id)
+        if viewer_person_id is not None:
+            # A self-service tenant filter cannot test the other party's identity.
+            if tenant_person_id is not None and tenant_person_id != viewer_person_id:
+                return []
+            statement = statement.where((Lease.tenant_person_id == viewer_person_id) | (Lease.owner_person_id == viewer_person_id))
         return list(
             db.scalars(
                 statement.order_by(Lease.lease_start.desc(), Lease.lease_id)

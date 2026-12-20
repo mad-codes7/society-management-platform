@@ -1,4 +1,7 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
 from sqlalchemy.orm import Session
 from uuid import UUID
 
@@ -8,6 +11,7 @@ from app.models.user import User
 from app.modules.auth.schemas import (
     CurrentUserResponse,
     LoginRequest,
+    RefreshTokenRequest,
     SocietyAdminCreateRequest,
     SocietyAdminCreateResponse,
     SocietyAdminResponse,
@@ -18,13 +22,38 @@ from app.modules.auth.schemas import (
     TokenResponse,
 )
 from app.modules.auth.service import AuthService
+from app.modules.auth.session_service import SessionService
+
+
+class AuthRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def handle(request: Request) -> Response:
+            try:
+                return await handler(request)
+            except RequestValidationError:
+                # The default 422 error can contain the original submitted value.
+                return JSONResponse(
+                    status_code=422,
+                    content={"detail": [{
+                        "loc": ["body"],
+                        "msg": "Invalid authentication request.",
+                        "type": "value_error",
+                    }]},
+                    headers={"Cache-Control": "no-store"},
+                )
+
+        return handle
 
 router = APIRouter(
     prefix="/api/v1/auth",
     tags=["Authentication"],
+    route_class=AuthRoute,
 )
 
 service = AuthService()
+sessions = SessionService()
 
 
 @router.post(
@@ -75,12 +104,40 @@ def update_society_membership(
     return service.update_membership(db, membership_id, data, current_user.user_id)
 
 
-@router.post("/login", response_model=TokenResponse)
+@router.post(
+    "/login",
+    response_model=TokenResponse,
+    responses={
+        401: {"description": "Invalid email or password"},
+        403: {"description": "Inactive account"},
+        429: {"description": "Login attempt limit exceeded"},
+    },
+)
 def login(
     data: LoginRequest,
+    request: Request,
+    response: Response,
     db: Session = Depends(get_db),
 ) -> TokenResponse:
-    return service.login(db, data)
+    response.headers["Cache-Control"] = "no-store"
+    return sessions.login(db, data, request.client.host if request.client else "unknown")
+
+
+@router.post(
+    "/refresh", response_model=TokenResponse,
+    responses={401: {"description": "Invalid refresh credential"}},
+)
+def refresh(
+    data: RefreshTokenRequest, response: Response, db: Session = Depends(get_db)
+) -> TokenResponse:
+    response.headers["Cache-Control"] = "no-store"
+    return sessions.refresh(db, data.refresh_token.get_secret_value())
+
+
+@router.post("/logout", status_code=204, response_class=Response)
+def logout(data: RefreshTokenRequest, db: Session = Depends(get_db)) -> Response:
+    sessions.logout(db, data.refresh_token.get_secret_value())
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/me", response_model=CurrentUserResponse)

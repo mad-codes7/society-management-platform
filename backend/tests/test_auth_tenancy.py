@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 from app.models.rbac import Permission, Role, RolePermission, UserRole
 
 from app.core.security import (
@@ -15,10 +15,12 @@ from app.core.security import (
     hash_password,
 )
 from app.models.person import Person, Resident
+from app.models.auth_session import AuthSession
 from app.models.property import Building, Floor, Unit
 from app.models.society import Society
 from app.models.user import SocietyMembership, User
 from app.modules.auth.schemas import SocietyAdminCreateRequest
+from scripts.seed_rbac import seed_permissions, seed_role_permissions, seed_roles
 
 PASSWORD = "Test-Only-Password-1!"
 
@@ -133,7 +135,23 @@ def tenant_data(db_session: Session) -> dict[str, object]:
 
 
 def bearer_headers(user: User) -> dict[str, str]:
-    return {"Authorization": f"Bearer {create_access_token(str(user.user_id))}"}
+    db = object_session(user)
+    assert db is not None
+    now = datetime.now(timezone.utc)
+    session = AuthSession(user_id=user.user_id, created_at=now, expires_at=now + timedelta(minutes=15))
+    db.add(session)
+    db.flush()
+    token = create_access_token(user.user_id, session.session_id, 900)
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def seeded_roles(db_session: Session) -> dict[str, Role]:
+    roles = seed_roles(db_session)
+    permissions = seed_permissions(db_session)
+    seed_role_permissions(db_session, roles, permissions)
+    db_session.flush()
+    return roles
 
 
 def create_society_admin(
@@ -235,14 +253,23 @@ def test_me_excludes_expired_membership(
     assert response.json()["memberships"] == []
 
 
-def test_resident_onboarding_and_contact_api_flow(
+def test_society_admin_can_create_resident_and_contacts(
     client: TestClient,
+    db_session: Session,
     tenant_data: dict[str, object],
+    seeded_roles: dict[str, Role],
 ) -> None:
     user = tenant_data["regular_user"]
     society = tenant_data["society_a"]
     unit = tenant_data["unit_a"]
     headers = bearer_headers(user)
+    membership = db_session.query(SocietyMembership).filter_by(
+        user_id=user.user_id, society_id=society.society_id
+    ).one()
+    db_session.add(
+        UserRole(membership_id=membership.membership_id, role_id=seeded_roles["Society Admin"].role_id)
+    )
+    db_session.flush()
 
     created = client.post(
         "/api/v1/residents",
@@ -332,7 +359,8 @@ def test_resident_contact_api_rejects_cross_society_resident(
         },
     )
 
-    assert response.status_code == 403
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Resident not found."
 
 
 def test_member_can_access_society_a_protected_data(
@@ -344,9 +372,9 @@ def test_member_can_access_society_a_protected_data(
     society_a = tenant_data["society_a"]
 
     permission = Permission(
-        code="society:read",
-        description="View society information.",
-        module="society",
+        code="property:read",
+        description="View property master data.",
+        module="property",
     )
     role = Role(
         name=f"Test Society Reader {uuid4().hex}",
@@ -485,7 +513,8 @@ def test_object_id_routes_check_tenant_before_returning_or_mutating(
 
     assert floors.status_code == 403
     assert unit_update.status_code == 403
-    assert resident_detail.status_code == 403
+    assert resident_detail.status_code == 404
+    assert resident_detail.json()["detail"] == "Resident not found."
 
 
 def test_body_society_ids_are_validated_before_create(
@@ -666,14 +695,14 @@ def test_assigned_admin_can_access_only_the_assigned_society(
     assert assignment.status_code == 201
 
     permission = db_session.query(Permission).filter(
-        Permission.code == "society:read"
+        Permission.code == "property:read"
     ).first()
 
     if permission is None:
         permission = Permission(
-            code="society:read",
-            description="View society information.",
-            module="society",
+            code="property:read",
+            description="View property master data.",
+            module="property",
         )
         db_session.add(permission)
         db_session.flush()

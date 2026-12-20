@@ -51,6 +51,61 @@ def test_v2_occupancy_insert_parameters_have_exact_uuid_bind_key() -> None:
     assert all("occupancy_id" in item for item in parameters)
 
 
+def test_session_migration_preserves_existing_authentication_and_memberships(engine: Engine, monkeypatch) -> None:
+    schema_name = f"migration_auth_sessions_{uuid4().hex}"
+    with engine.begin() as connection:
+        connection.execute(text(f'CREATE SCHEMA "{schema_name}"'))
+
+    config = Config(str(BACKEND_ROOT / "alembic.ini"))
+    user, person, society, membership, role, assignment = (uuid4() for _ in range(6))
+    values = {
+        "user": user, "person": person, "society": society,
+        "membership": membership, "role": role, "assignment": assignment,
+    }
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("PGOPTIONS", f"-csearch_path={schema_name}")
+            command.upgrade(config, "f1a2b3c4d5e6")
+            with engine.begin() as connection:
+                connection.execute(text(f'SET LOCAL search_path TO "{schema_name}"'))
+                connection.execute(text("INSERT INTO persons (person_id, full_name) VALUES (:person, 'Existing User')"), values)
+                connection.execute(text("""
+                    INSERT INTO users (user_id, person_id, email, password_hash, is_active)
+                    VALUES (:user, :person, 'existing@example.com', 'existing-hash', true)
+                """), values)
+                connection.execute(text("INSERT INTO societies (society_id, name, status) VALUES (:society, 'Existing Society', 'ACTIVE')"), values)
+                connection.execute(text("""
+                    INSERT INTO society_memberships (membership_id, society_id, user_id, status)
+                    VALUES (:membership, :society, :user, 'ACTIVE')
+                """), values)
+                connection.execute(text("""
+                    INSERT INTO roles (role_id, name, code, is_active)
+                    VALUES (:role, 'Existing Role', 'existing_role', true)
+                """), values)
+                connection.execute(text("""
+                    INSERT INTO user_roles (user_role_id, membership_id, role_id, status, valid_from)
+                    VALUES (:assignment, :membership, :role, 'ACTIVE', now())
+                """), values)
+            command.upgrade(config, "head")
+            with engine.begin() as connection:
+                connection.execute(text(f'SET LOCAL search_path TO "{schema_name}"'))
+                assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0ce6915ab2df"
+                account = connection.execute(text("""
+                    SELECT u.email, u.password_hash, u.person_id, u.is_active,
+                           m.status, r.role_id, r.user_role_id
+                    FROM users u
+                    JOIN society_memberships m ON m.user_id = u.user_id
+                    JOIN user_roles r ON r.membership_id = m.membership_id
+                    WHERE u.user_id=:user AND m.society_id=:society
+                """), values).one()
+                assert tuple(account) == ("existing@example.com", "existing-hash", person, True, "ACTIVE", role, assignment)
+                assert connection.scalar(text("SELECT count(*) FROM auth_sessions")) == 0
+                assert connection.scalar(text("SELECT count(*) FROM auth_refresh_credentials")) == 0
+    finally:
+        with engine.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA "{schema_name}" CASCADE'))
+
+
 def test_alembic_head_upgrades_in_isolated_schema(engine: Engine) -> None:
     schema_name = f"migration_smoke_{uuid4().hex}"
     with engine.begin() as connection:
@@ -93,6 +148,9 @@ def test_alembic_head_upgrades_in_isolated_schema(engine: Engine) -> None:
                 "role_permissions",
                 "user_roles",
                 "audit_logs",
+                "auth_sessions",
+                "auth_refresh_credentials",
+                "auth_login_rate_windows",
             } <= table_names
     finally:
         if previous_pgoptions is None:
@@ -414,7 +472,7 @@ def test_legacy_unit_only_occupancy_constraint_is_replaced_on_upgrade(engine: En
             connection.execute(text(f'SET search_path TO "{schema_name}"'))
             assert connection.execute(
                 text("SELECT version_num FROM alembic_version")
-            ).scalar_one() == "f1a2b3c4d5e6"
+            ).scalar_one() == "0ce6915ab2df"
             assert connection.execute(
                 text(
                     "SELECT count(*) FROM occupancy_history "

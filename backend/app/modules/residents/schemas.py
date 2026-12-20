@@ -12,7 +12,7 @@ class PersonCreate(BaseModel):
     last_name: str = Field(min_length=1, max_length=100)
     email: Optional[EmailStr] = None
     phone: Optional[str] = Field(default=None, max_length=20)
-    gender: Optional[str] = Field(default=None, max_length=20)
+    gender: Optional[str] = Field(default=None, max_length=30)
     dob: Optional[date] = None
     blood_group: Optional[str] = Field(default=None, max_length=10)
     avatar_url: Optional[str] = Field(default=None, max_length=500)

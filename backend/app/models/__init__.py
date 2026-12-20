@@ -4,6 +4,7 @@ from app.models.society import Society, SocietySetting
 from app.models.rbac import Permission, Role, RolePermission, UserRole
 from app.models.user import SocietyMembership, User
 from app.models.audit import AuditLog
+from app.models.auth_session import AuthSession, LoginRateWindow, RefreshCredential
 from app.models.history import Lease, OccupancyHistory, Ownership, Vehicle
 
 __all__ = [
@@ -24,6 +25,9 @@ __all__ = [
     "SocietyMembership",
     "UserRole",
     "AuditLog",
+    "AuthSession",
+    "RefreshCredential",
+    "LoginRateWindow",
     "Ownership",
     "Lease",
     "OccupancyHistory",
