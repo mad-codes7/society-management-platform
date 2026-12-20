@@ -18,17 +18,10 @@ sys.path.insert(0, str(TESTS_ROOT))
 
 from app.core.dependencies import TenantContext, resolve_tenant_context
 from app.core.rbac import require_permission
-from app.core.security import create_access_token
 from app.models.rbac import Permission, Role, RolePermission, UserRole
 from app.models.user import SocietyMembership, User
 
-from test_auth_tenancy import tenant_data
-
-
-def bearer_headers(user: User) -> dict[str, str]:
-    return {
-        "Authorization": f"Bearer {create_access_token(str(user.user_id))}"
-    }
+from test_auth_tenancy import bearer_headers, tenant_data
 
 
 def assign_role(

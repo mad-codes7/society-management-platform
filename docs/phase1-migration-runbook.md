@@ -14,7 +14,7 @@
    alembic upgrade head
    ```
 
-4. Verify that Alembic reports the current head as `f1a2b3c4d5e6`, then run
+4. Verify that Alembic reports the current head as `0ce6915ab2df`, then run
    the PostgreSQL test suite against a dedicated test database as described
    below.
 
@@ -80,11 +80,15 @@ if a lease ends on June 30, the next non-overlapping lease can start July 1.
 - [ ] Verify the pre-migration backup is complete and restorable.
 - [ ] Review migration preconditions and resolve any reported data conflicts.
 - [ ] Apply `alembic upgrade head` once during the deployment.
-- [ ] Confirm the Alembic revision is `f1a2b3c4d5e6`.
+- [ ] Confirm the Alembic revision is `0ce6915ab2df`.
 - [ ] Verify the active occupancy exclusion is person-and-unit scoped and that
       the legacy unit-only constraint is absent.
 - [ ] Verify aggregate ownership-share validation and its database triggers
       are installed.
+- [ ] Coordinate API worker cutover and client sign-in using the
+      [authentication contract](authentication.md). Downgrading the session
+      revision drops live session state. Rotate the signing key before
+      resuming traffic if rolling back to a version that accepts legacy tokens.
 - [ ] Run deployment smoke checks and confirm application health before
       restoring normal traffic.
 - [ ] If rollback is required, restore the verified pre-migration backup;

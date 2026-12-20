@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Optional
 from uuid import UUID
 
@@ -7,16 +8,15 @@ from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
-from app.core.security import create_access_token, hash_password, normalize_email, verify_password
+from app.core.security import hash_password, normalize_email
 from app.models.person import Person
 from app.models.user import SocietyMembership, User
 from app.modules.audit.service import audit_service
 from app.modules.auth.repository import AuthRepository
+from app.modules.auth.session_repository import SessionRepository
 from app.modules.society.repository import SocietyRepository
 from app.modules.auth.schemas import (
     CurrentUserResponse,
-    LoginRequest,
     MembershipSummary,
     SocietyAdminCreateRequest,
     SocietyAdminCreateResponse,
@@ -26,7 +26,6 @@ from app.modules.auth.schemas import (
     SocietyMembershipCreateRequest,
     SocietyMembershipCreateResponse,
     SocietyMembershipUpdateRequest,
-    TokenResponse,
 )
 
 
@@ -38,6 +37,7 @@ class AuthService:
     ) -> None:
         self.repository = repository or AuthRepository()
         self.society_repository = society_repository or SocietyRepository()
+        self.sessions = SessionRepository()
 
     def create_society_membership(
         self,
@@ -146,7 +146,7 @@ class AuthService:
                 entity_type="user",
                 entity_id=user.user_id,
                 actor_user_id=actor_user_id,
-                after_data={"email": user.email, "is_active": user.is_active},
+                after_data={"is_active": user.is_active},
             )
             db.commit()
         except IntegrityError:
@@ -174,32 +174,31 @@ class AuthService:
         data: SocietyAdminUpdateRequest,
         actor_user_id: Optional[UUID] = None,
     ) -> SocietyAdminResponse:
-        user = self.repository.get_user_by_id(db, user_id)
+        user = self.repository.lock_user(db, user_id)
         memberships = [] if user is None else self.repository.get_memberships_for_user(db, user_id)
         if user is None or user.is_super_admin or user.person is None or not memberships:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Society admin not found.")
 
         before = {
             "email": user.email,
-            "first_name": user.person.full_name.split(" ", 1)[0],
-            "last_name": user.person.full_name.split(" ", 1)[1] if " " in user.person.full_name else "",
             "full_name": user.person.full_name,
             "mobile": user.person.mobile,
-            "phone": user.person.mobile,
             "gender": user.person.gender,
-            "date_of_birth": user.person.date_of_birth.isoformat() if user.person.date_of_birth else None,
-            "dob": user.person.date_of_birth.isoformat() if user.person.date_of_birth else None,
+            "date_of_birth": user.person.date_of_birth,
             "is_active": user.is_active,
         }
         values = data.model_dump(exclude_unset=True)
-        if "email" in values:
-            normalized_email = normalize_email(str(values.pop("email")))
+        email = values.pop("email", None)
+        if email is not None:
+            normalized_email = normalize_email(str(email))
             existing = self.repository.get_user_by_email(db, normalized_email)
             if existing is not None and existing.user_id != user.user_id:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email is already in use.")
             user.email = normalized_email
             user.person.email = normalized_email
-        user.is_active = values.pop("is_active", user.is_active)
+        is_active = values.pop("is_active", None)
+        if is_active is not None:
+            user.is_active = is_active
         first_name = values.pop("first_name", None)
         last_name = values.pop("last_name", None)
         if first_name is not None or last_name is not None:
@@ -216,26 +215,28 @@ class AuthService:
 
         after = {
             "email": user.email,
-            "first_name": user.person.full_name.split(" ", 1)[0],
-            "last_name": user.person.full_name.split(" ", 1)[1] if " " in user.person.full_name else "",
             "full_name": user.person.full_name,
             "mobile": user.person.mobile,
-            "phone": user.person.mobile,
             "gender": user.person.gender,
-            "date_of_birth": user.person.date_of_birth.isoformat() if user.person.date_of_birth else None,
-            "dob": user.person.date_of_birth.isoformat() if user.person.date_of_birth else None,
+            "date_of_birth": user.person.date_of_birth,
             "is_active": user.is_active,
         }
+        revoke_sessions = not user.is_active or before["email"] != after["email"]
         try:
+            if revoke_sessions:
+                self.sessions.revoke_for_user(db, user_id, datetime.now(timezone.utc))
             audit_service.record(
                 db,
                 action="society_admin_updated",
                 entity_type="user",
                 entity_id=user.user_id,
                 actor_user_id=actor_user_id,
-                society_id=memberships[0].society_id,
-                before_data=before,
-                after_data=after,
+                before_data={"is_active": before["is_active"]},
+                after_data={
+                    "is_active": after["is_active"],
+                    "changed_fields": sorted(field for field in before if before[field] != after[field]),
+                    "sessions_revoked": revoke_sessions,
+                },
             )
             db.commit()
         except IntegrityError:
@@ -272,43 +273,6 @@ class AuthService:
         db.commit()
         db.refresh(membership)
         return SocietyMembershipCreateResponse.model_validate(membership)
-
-    def login(self, db: Session, data: LoginRequest) -> TokenResponse:
-        user = self.repository.get_user_by_email(db, normalize_email(str(data.email)))
-        if user is None or user.password_hash is None or not verify_password(
-            data.password.get_secret_value(),
-            user.password_hash,
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid email or password.",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-
-        if not user.is_active:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="This account is inactive.",
-            )
-
-        expires_in = settings.jwt_access_token_expire_minutes * 60
-        access_token = create_access_token(str(user.user_id))
-
-        self.repository.update_last_login_at(db, user)
-        audit_service.record(
-            db,
-            action="login_succeeded",
-            entity_type="user",
-            entity_id=user.user_id,
-            actor_user_id=user.user_id,
-        )
-        db.commit()
-
-        return TokenResponse(
-            access_token=access_token,
-            token_type="bearer",
-            expires_in=expires_in,
-        )
 
     def get_current_user(self, db: Session, user: User) -> CurrentUserResponse:
         if not user.is_active:

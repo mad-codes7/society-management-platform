@@ -47,6 +47,7 @@ class AuditService:
         limit: int,
         offset: int,
         include_personal_events: bool,
+        include_account_events: bool,
     ) -> tuple[list[AuditLog], int]:
         return self.repository.list_logs(
             db,
@@ -55,6 +56,7 @@ class AuditService:
             limit=limit,
             offset=offset,
             include_personal_events=include_personal_events,
+            include_account_events=include_account_events,
         )
 
 

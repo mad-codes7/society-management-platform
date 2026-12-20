@@ -19,12 +19,15 @@ class AuditRepository:
         limit: int,
         offset: int,
         include_personal_events: bool,
+        include_account_events: bool,
     ) -> tuple[list[AuditLog], int]:
         query = select(AuditLog)
         if society_id is not None:
             query = query.where(AuditLog.society_id == society_id)
         if not include_personal_events:
             query = query.where(AuditLog.entity_type.in_(("society", "role", "permission", "role_permission")))
+        if not include_account_events:
+            query = query.where(AuditLog.entity_type != "user")
         if action is not None:
             query = query.where(AuditLog.action == action)
 

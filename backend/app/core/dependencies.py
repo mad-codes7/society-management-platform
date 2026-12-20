@@ -14,6 +14,7 @@ from app.core.security import decode_access_token
 from app.models.society import Society
 from app.models.user import User
 from app.modules.auth.repository import AuthRepository
+from app.modules.auth.session_repository import SessionRepository
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -32,6 +33,7 @@ def get_current_user(
     try:
         payload = decode_access_token(credentials.credentials.strip())
         user_id = UUID(payload["sub"])
+        session_id = UUID(payload["sid"])
     except (InvalidTokenError, KeyError, TypeError, ValueError):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -39,8 +41,8 @@ def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         ) from None
 
-    user = db.get(User, user_id)
-    if user is None or not user.is_active:
+    user = SessionRepository().active_user(db, user_id, session_id)
+    if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Could not validate credentials.",
@@ -72,6 +74,10 @@ def resolve_tenant_context(
     user: User,
     society_id: UUID,
 ) -> TenantContext:
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Account is not active."
+        )
     if user.is_super_admin:
         return TenantContext(
             user_id=user.user_id,

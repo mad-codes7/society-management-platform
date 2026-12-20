@@ -33,6 +33,9 @@ docker compose up -d db
 Create or configure `backend/.env` with the required database URL and
 `JWT_SECRET_KEY`.
 
+See the [authentication and session contract](docs/authentication.md) for
+refresh, logout, configuration and Flutter and Next.js integration.
+
 From the `backend` directory:
 
 ``` bash

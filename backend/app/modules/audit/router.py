@@ -14,7 +14,7 @@ from app.core.dependencies import (
 )
 from app.core.rbac import check_tenant_permission, tenant_permission_codes
 from app.models.user import User
-from app.modules.audit.schemas import AuditLogListResponse
+from app.modules.audit.schemas import AuditLogListResponse, AuditLogResponse
 from app.modules.audit.service import AuditService
 
 
@@ -59,10 +59,30 @@ def list_audit_logs(
         limit=limit,
         offset=offset,
         include_personal_events=include_personal_events,
+        include_account_events=tenant_context is None,
     )
+    items = [AuditLogResponse.model_validate(log) for log in logs]
+    for item in items:
+        if item.entity_type == "user":
+            # Older account events may hold raw profile snapshots.
+            item.before_data = account_audit_projection(item.before_data)
+            item.after_data = account_audit_projection(item.after_data)
     return AuditLogListResponse(
-        items=logs,
+        items=items,
         total=total,
         limit=limit,
         offset=offset,
     )
+
+
+def account_audit_projection(data: dict | None) -> dict | None:
+    if data is None:
+        return None
+    result = {
+        key: data[key] for key in ("is_active", "sessions_revoked") if isinstance(data.get(key), bool)
+    }
+    fields = data.get("changed_fields")
+    if isinstance(fields, list):
+        allowed = ("email", "full_name", "mobile", "gender", "date_of_birth", "is_active")
+        result["changed_fields"] = [field for field in allowed if field in fields]
+    return result

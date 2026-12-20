@@ -149,7 +149,7 @@ All writes are administrative.
 | `leases` POST create, PATCH detail, POST `/{id}/end` | `property:manage` + `resident:manage` | Unavailable. |
 | `vehicles` GET list/detail | `property:read` + `resident:manage` | Vehicle names the caller as its person. Unit-only vehicles and other people's vehicles stay private. |
 | `vehicles` POST register, PATCH detail, POST `/{id}/deactivate` | `property:manage` + `resident:manage` | Unavailable. |
-| `GET /api/v1/audit-logs` | `audit:read` + `resident:manage` for all society events | `audit:read` alone sees society and RBAC configuration events only. Excluded personal events are also excluded from totals. |
+| `GET /api/v1/audit-logs` | `audit:read` + `resident:manage` for personal society events. Account-wide events require the explicit platform flag. | `audit:read` alone sees society and RBAC configuration events only. Excluded events are also excluded from totals. |
 
 An active resident relationship links a person to their own address and profile.
 Sharing a unit, an existing family link, or the family app-access flag gives no

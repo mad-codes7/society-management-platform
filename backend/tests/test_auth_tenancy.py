@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 from app.models.rbac import Permission, Role, RolePermission, UserRole
 
 from app.core.security import (
@@ -15,6 +15,7 @@ from app.core.security import (
     hash_password,
 )
 from app.models.person import Person, Resident
+from app.models.auth_session import AuthSession
 from app.models.property import Building, Floor, Unit
 from app.models.society import Society
 from app.models.user import SocietyMembership, User
@@ -134,7 +135,14 @@ def tenant_data(db_session: Session) -> dict[str, object]:
 
 
 def bearer_headers(user: User) -> dict[str, str]:
-    return {"Authorization": f"Bearer {create_access_token(str(user.user_id))}"}
+    db = object_session(user)
+    assert db is not None
+    now = datetime.now(timezone.utc)
+    session = AuthSession(user_id=user.user_id, created_at=now, expires_at=now + timedelta(minutes=15))
+    db.add(session)
+    db.flush()
+    token = create_access_token(user.user_id, session.session_id, 900)
+    return {"Authorization": f"Bearer {token}"}
 
 
 @pytest.fixture
