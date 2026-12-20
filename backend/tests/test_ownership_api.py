@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
@@ -444,6 +444,36 @@ def test_ownership_api_transfer_is_atomic_and_audited(
         ("ownership_transferred_in", user.user_id),
         ("ownership_created", user.user_id),
     }
+
+
+def test_transfer_keeps_the_original_end_and_rejects_a_duplicate(
+    client, db_session, ownership_tenant_data
+):
+    data = ownership_tenant_data
+    user, unit, people = data["user"], data["unit_a"], data["people"]
+    society_id = data["society_a"].society_id
+    grant_property_permissions(db_session, user, society_id, "property:manage", "resident:manage", "property:read")
+    today = date.today()
+    original_end = today + timedelta(days=20)
+    transfer_date = today + timedelta(days=8)
+    original = create_ownership(
+        client, user, society_id, unit.unit_id, people[0].person_id,
+        (today - timedelta(days=2)).isoformat(), end_date=original_end.isoformat(),
+    )
+    assert original.status_code == 201
+    base = f"/api/v1/ownerships/societies/{society_id}"
+    path = f"{base}/{original.json()['ownership_id']}/transfer"
+    payload = {"receiving_person_id": str(people[1].person_id), "transfer_date": transfer_date.isoformat()}
+    first = client.post(path, headers=bearer_headers(user), json=payload)
+    assert first.status_code == 200
+    assert first.json()["previous_ownership"]["end_date"] == (transfer_date - timedelta(days=1)).isoformat()
+    assert first.json()["new_ownership"]["end_date"] == original_end.isoformat()
+    repeat = client.post(path, headers=bearer_headers(user), json=payload)
+    assert repeat.status_code == 409
+    assert repeat.json()["detail"] == "Transfer date is outside the source ownership period."
+    listing = client.get(base, headers=bearer_headers(user), params={"unit_id": str(unit.unit_id)})
+    assert listing.status_code == 200
+    assert len(listing.json()) == 2
 
 
 def test_ownership_api_tenant_and_permission_denials(

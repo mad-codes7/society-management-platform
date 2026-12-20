@@ -12,26 +12,13 @@ from app.models.history import OccupancyHistory
 from app.modules.audit.service import audit_service
 from app.modules.occupancy.repository import OccupancyRepository
 from app.modules.occupancy.schemas import OccupancyCheckIn
+from app.modules.property.repository import PropertyRepository
 
 
 class OccupancyService:
     def __init__(self, repository: Optional[OccupancyRepository] = None) -> None:
         self.repository = repository or OccupancyRepository()
-
-    # @staticmethod
-    # def _parse_date(value: str, field_name: str) -> date:
-    #     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
-    #         raise HTTPException(
-    #             status_code=status.HTTP_400_BAD_REQUEST,
-    #             detail=f"{field_name} must be a valid ISO date (YYYY-MM-DD).",
-    #         )
-    #     try:
-    #         return date.fromisoformat(value)
-    #     except ValueError:
-    #         raise HTTPException(
-    #             status_code=status.HTTP_400_BAD_REQUEST,
-    #             detail=f"{field_name} must be a valid ISO date (YYYY-MM-DD).",
-    #         ) from None
+        self.properties = PropertyRepository()
 
     @staticmethod
     def _is_occupancy_exclusion_violation(error: IntegrityError) -> bool:
@@ -49,17 +36,17 @@ class OccupancyService:
         actor_user_id: UUID,
     ) -> OccupancyHistory:
         move_in_date = data.move_in_date
-        if self.repository.get_unit(db, society_id, data.unit_id) is None:
+        unit = self.properties.lock_unit(db, society_id, data.unit_id)
+        if unit is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Unit not found in this society.",
             )
-        if not self.repository.person_belongs_to_society(
-            db, society_id, data.person_id
-        ):
+        residents = self.repository.resident_relationships(db, society_id, data.unit_id, data.person_id)
+        if not residents:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail="Person not found in this society.",
+                detail="Resident relationship not found for this unit.",
             )
         if self.repository.has_overlapping_record(
             db, society_id, data.unit_id, data.person_id, move_in_date
@@ -79,6 +66,9 @@ class OccupancyService:
         )
         try:
             occupancy = self.repository.create(db, occupancy)
+            if not any(resident.status == "ACTIVE" for resident in residents):
+                residents[0].status = "ACTIVE"
+            unit.occupancy_status = "OCCUPIED"
             audit_service.record(
                 db,
                 action="occupancy_checked_in",
@@ -108,11 +98,17 @@ class OccupancyService:
         db: Session,
         society_id: UUID,
         occupancy_id: UUID,
-        move_out_date_value: date,
+        move_out_date_value: date | None,
         actor_user_id: UUID,
     ) -> OccupancyHistory:
-        move_out_date = move_out_date_value
-        occupancy = self.repository.get(db, society_id, occupancy_id)
+        move_out_date = move_out_date_value or date.today()
+        unit_id = self.repository.unit_for_record(db, society_id, occupancy_id)
+        unit = self.properties.lock_unit(db, society_id, unit_id) if unit_id is not None else None
+        if unit is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Occupancy record not found in this society."
+            )
+        occupancy = self.repository.get(db, society_id, occupancy_id, for_update=True)
         if occupancy is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -141,6 +137,14 @@ class OccupancyService:
         occupancy.status = "INACTIVE"
         try:
             db.flush()
+            if not self.repository.has_open_period(db, society_id, unit.unit_id, occupancy.person_id):
+                for resident in self.repository.resident_relationships(
+                    db, society_id, unit.unit_id, occupancy.person_id
+                ):
+                    if resident.status == "ACTIVE":
+                        resident.status = "INACTIVE"
+                db.flush()
+            unit.occupancy_status = "OCCUPIED" if self.properties.has_active_residents(db, unit) else "VACANT"
             audit_service.record(
                 db,
                 action="occupancy_checked_out",

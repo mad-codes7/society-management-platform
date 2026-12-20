@@ -72,6 +72,7 @@ class LeaseRepository:
         lease_id: UUID,
         *,
         viewer_person_id: UUID | None = None,
+        for_update: bool = False,
     ) -> Optional[Lease]:
         statement = select(Lease).where(
             Lease.society_id == society_id,
@@ -79,6 +80,8 @@ class LeaseRepository:
         )
         if viewer_person_id is not None:
             statement = statement.where((Lease.tenant_person_id == viewer_person_id) | (Lease.owner_person_id == viewer_person_id))
+        if for_update:
+            statement = statement.with_for_update(key_share=True).execution_options(populate_existing=True)
         return db.scalar(statement)
 
     def list(

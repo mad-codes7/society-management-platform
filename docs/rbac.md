@@ -190,6 +190,30 @@ guarantee. Onboarding must define proof, approval, transactional duplicate and
 retry handling, and reconciliation of legacy links and move-in/move-out status
 before it grants household delegation or creates an existing-person link.
 
+### Phase 1 occupancy and lifecycle
+
+Check-in requires an existing active or inactive resident relationship for the
+same person, society and unit. Onboarding supplies that relationship before
+check-in. Registering an active resident or checking a resident in marks the
+unit occupied. Checkout closes the history row and inactivates the matching
+resident relationship after its last open period. Other active household members
+keep the unit occupied. The person's centralized profile stays active.
+
+Check-in and checkout apply when the request executes. History dates remain
+inclusive, and an omitted checkout date uses the server's current date. The API
+has no scheduled transitions or bulk reconciliation of legacy records. An
+explicit unit status edit must agree with its active residents. Configured
+statuses are available for units without active residents.
+
+Vehicle registration and update check current resident eligibility for a
+person-and-unit pairing. Checkout preserves the existing vehicle registration
+and association. An active vehicle registration alone confers no unit access.
+The occupancy and vehicle checks coordinate on the unit row.
+
+Ownership and lease contracts do not change occupancy by themselves. Their
+existing rows are retained when closed or transferred. Transfer preserves an
+existing end date on the successor and rejects a date outside the source period.
+
 ## Tenant-Aware Authorization
 
 Authorization must use the authenticated tenant context.

@@ -127,7 +127,7 @@ class VehicleService:
         data: VehicleUpdate,
         actor_user_id: UUID,
     ) -> Vehicle:
-        vehicle = self.get(db, society_id, vehicle_id)
+        vehicle = self.get(db, society_id, vehicle_id, for_update=True)
         changes = data.model_dump(exclude_unset=True)
         if not changes:
             raise HTTPException(
@@ -175,7 +175,7 @@ class VehicleService:
         vehicle_id: UUID,
         actor_user_id: UUID,
     ) -> Vehicle:
-        vehicle = self.get(db, society_id, vehicle_id)
+        vehicle = self.get(db, society_id, vehicle_id, for_update=True)
         if vehicle.status == "INACTIVE":
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -206,8 +206,11 @@ class VehicleService:
         vehicle_id: UUID,
         *,
         viewer_person_id: UUID | None = None,
+        for_update: bool = False,
     ) -> Vehicle:
-        vehicle = self.repository.get(db, society_id, vehicle_id, viewer_person_id=viewer_person_id)
+        vehicle = self.repository.get(
+            db, society_id, vehicle_id, viewer_person_id=viewer_person_id, for_update=for_update
+        )
         if vehicle is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,

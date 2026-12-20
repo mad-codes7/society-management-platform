@@ -62,7 +62,7 @@ def create_resident(
 ):
     tenant = resolve_tenant_context(db, current_user, data.society_id)
     check_tenant_permission(db, tenant, "resident:manage")
-    return service.create_resident(db, data)
+    return service.create_resident(db, data, current_user.user_id)
 
 
 @router.get(
@@ -90,7 +90,7 @@ def add_family_member(
 ):
     scope = resident_scope(db, current_user, data.resident_id, manage=True)
     resident = service.get_resident(db, scope, data.resident_id)
-    return service.add_family_member(db, resident, data)
+    return service.add_family_member(db, resident, data, current_user.user_id)
 
 
 # Emergency Contact endpoints (Static routes declared before generic /{resident_id})
@@ -106,7 +106,7 @@ def add_emergency_contact(
 ):
     scope = resident_scope(db, current_user, data.resident_id, manage=True)
     resident = service.get_resident(db, scope, data.resident_id)
-    return service.add_emergency_contact(db, resident, data)
+    return service.add_emergency_contact(db, resident, data, current_user.user_id)
 
 
 # Generic Resident ID endpoints

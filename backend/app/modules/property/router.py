@@ -47,7 +47,7 @@ def create_building(
 ):
     tenant = resolve_tenant_context(db, current_user, data.society_id)
     check_tenant_permission(db, tenant, "property:manage")
-    return service.create_building(db, data)
+    return service.create_building(db, data, current_user.user_id)
 
 
 @router.get(
@@ -92,7 +92,7 @@ def create_unit_type(
 ):
     tenant = resolve_tenant_context(db, current_user, data.society_id)
     check_tenant_permission(db, tenant, "property:manage")
-    return service.create_unit_type(db, data)
+    return service.create_unit_type(db, data, current_user.user_id)
 
 
 @router.get(
@@ -119,7 +119,7 @@ def create_unit(
 ):
     tenant = resolve_tenant_context(db, current_user, data.society_id)
     check_tenant_permission(db, tenant, "property:manage")
-    return service.create_unit(db, data)
+    return service.create_unit(db, data, current_user.user_id)
 
 
 @router.get(
@@ -149,4 +149,4 @@ def update_unit(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unit not found.")
     tenant = resolve_tenant_context(db, current_user, unit.society_id)
     check_tenant_permission(db, tenant, "property:manage")
-    return service.update_unit(db, unit_id, data)
+    return service.update_unit(db, tenant.society_id, unit_id, data, current_user.user_id)

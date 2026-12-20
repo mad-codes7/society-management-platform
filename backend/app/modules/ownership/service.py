@@ -159,7 +159,7 @@ class OwnershipService:
         data: OwnershipUpdate,
         actor_user_id: UUID,
     ) -> Ownership:
-        ownership = self.repository.get(db, society_id, ownership_id)
+        ownership = self.repository.get(db, society_id, ownership_id, for_update=True)
         if ownership is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -227,7 +227,7 @@ class OwnershipService:
         data: OwnershipTransfer,
         actor_user_id: UUID,
     ) -> tuple[Ownership, Ownership]:
-        source = self.repository.get(db, society_id, ownership_id)
+        source = self.repository.get(db, society_id, ownership_id, for_update=True)
         if source is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -243,6 +243,12 @@ class OwnershipService:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="transfer_date must be after the ownership start_date.",
+            )
+        original_end = source.end_date
+        if original_end is not None and transfer_date > original_end:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Transfer date is outside the source ownership period.",
             )
         if data.receiving_person_id == source.person_id:
             raise HTTPException(
@@ -267,7 +273,8 @@ class OwnershipService:
             ownership_type=source.ownership_type,
             share_percentage=source.share_percentage,
             start_date=transfer_date,
-            status="ACTIVE",
+            end_date=original_end,
+            status=self._status_for_end_date(original_end),
         )
         try:
             db.add(receiving)

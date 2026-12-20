@@ -22,7 +22,7 @@ class VehicleRepository:
             select(Unit).where(
                 Unit.society_id == society_id,
                 Unit.unit_id == unit_id,
-            )
+            ).with_for_update(read=True)
         )
 
     def person_belongs_to_society(
@@ -78,6 +78,7 @@ class VehicleRepository:
         vehicle_id: UUID,
         *,
         viewer_person_id: UUID | None = None,
+        for_update: bool = False,
     ) -> Optional[Vehicle]:
         statement = select(Vehicle).where(
             Vehicle.society_id == society_id,
@@ -85,6 +86,8 @@ class VehicleRepository:
         )
         if viewer_person_id is not None:
             statement = statement.where(Vehicle.person_id == viewer_person_id)
+        if for_update:
+            statement = statement.with_for_update(key_share=True).execution_options(populate_existing=True)
         return db.scalar(statement)
 
     def list(

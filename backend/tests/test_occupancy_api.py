@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+from threading import Barrier
 from uuid import uuid4
 
 import pytest
@@ -16,6 +18,7 @@ from app.models.property import Building, Floor, Unit
 from app.models.rbac import Permission, Role, RolePermission, UserRole
 from app.models.society import Society
 from app.models.user import SocietyMembership, User
+from app.modules.occupancy.service import occupancy_service
 from test_auth_tenancy import bearer_headers
 
 
@@ -232,6 +235,12 @@ def test_occupancy_api_household_checkout_and_inclusive_successor(
     assert checkout.status_code == 200
     assert checkout.json()["status"] == "INACTIVE"
     assert checkout.json()["move_out_date"] == "2026-01-31"
+    resident_statuses = dict(db_session.execute(
+        select(Resident.person_id, Resident.status).where(Resident.unit_id == unit.unit_id)
+    ).all())
+    assert resident_statuses == {people[0].person_id: "INACTIVE", people[1].person_id: "ACTIVE"}
+    db_session.refresh(unit)
+    assert unit.occupancy_status == "OCCUPIED"
 
     same_day_successor = check_in(
         client, user, society.society_id, unit.unit_id, people[0].person_id, "2026-01-31"
@@ -252,7 +261,7 @@ def test_occupancy_api_household_checkout_and_inclusive_successor(
     db_session.refresh(unit)
     assert people[0].status == "ACTIVE"
     assert resident is not None and resident.status == "ACTIVE"
-    assert unit.occupancy_status == "VACANT"
+    assert unit.occupancy_status == "OCCUPIED"
 
     events = db_session.scalars(
         select(AuditLog).where(
@@ -279,6 +288,116 @@ def test_occupancy_api_household_checkout_and_inclusive_successor(
         "status": "INACTIVE",
         "move_out_date": "2026-01-31",
     }
+
+    for row in (household_member.json(), next_day_successor.json()):
+        checked_out = client.post(
+            f"/api/v1/occupancies/societies/{society.society_id}/{row['occupancy_id']}/check-out",
+            headers=bearer_headers(user), json={},
+        )
+        assert checked_out.status_code == 200
+        assert checked_out.json()["move_out_date"] == date.today().isoformat()
+    db_session.refresh(unit)
+    assert unit.occupancy_status == "VACANT"
+    history = db_session.scalars(select(OccupancyHistory).where(OccupancyHistory.unit_id == unit.unit_id)).all()
+    assert len(history) == 3
+    assert all(period.status == "INACTIVE" for period in history)
+
+
+def test_vehicle_assignment_follows_resident_occupancy(client, db_session, tenant_data):
+    user = tenant_data["regular_user"]
+    society_id = tenant_data["society_a"].society_id
+    unit_id = tenant_data["unit_a"].unit_id
+    person, = add_resident_people(db_session, society_id, unit_id, 1)
+    grant_resident_permissions(db_session, user, society_id, "resident:manage", "property:manage", "property:read")
+    first = check_in(client, user, society_id, unit_id, person.person_id, "2026-01-01")
+    assert first.status_code == 201
+    path = f"/api/v1/vehicles/societies/{society_id}"
+    body = {"person_id": str(person.person_id), "unit_id": str(unit_id), "vehicle_type": "CAR"}
+    registration = client.post(path, headers=bearer_headers(user), json={**body, "registration_number": "OM03-001"})
+    assert registration.status_code == 201
+
+    checked_out = client.post(
+        f"/api/v1/occupancies/societies/{society_id}/{first.json()['occupancy_id']}/check-out",
+        headers=bearer_headers(user), json={"move_out_date": "2026-01-31"},
+    )
+    assert checked_out.status_code == 200
+    blocked = client.post(path, headers=bearer_headers(user), json={**body, "registration_number": "OM03-002"})
+    assert blocked.status_code == 400
+    assert blocked.json()["detail"] == "Person must be an active resident of the specified unit."
+    preserved = client.get(f"{path}/{registration.json()['vehicle_id']}", headers=bearer_headers(user))
+    assert preserved.status_code == 200
+    assert preserved.json() == registration.json()
+
+    reentry = check_in(client, user, society_id, unit_id, person.person_id, "2026-02-01")
+    assert reentry.status_code == 201
+    allowed = client.post(path, headers=bearer_headers(user), json={**body, "registration_number": "OM03-002"})
+    assert allowed.status_code == 201
+
+    building_id = tenant_data["unit_a"].building_id
+    same_society_other_unit = Unit(
+        society_id=society_id, building_id=building_id,
+        floor_id=tenant_data["unit_a"].floor_id, unit_number="Unverified unit",
+    )
+    db_session.add(same_society_other_unit)
+    db_session.flush()
+    wrong_unit = check_in(client, user, society_id, same_society_other_unit.unit_id, person.person_id, "2026-02-01")
+    assert wrong_unit.status_code == 404
+    assert wrong_unit.json()["detail"] == "Resident relationship not found for this unit."
+    manual_vacate = client.patch(
+        f"/api/v1/properties/units/{unit_id}", headers=bearer_headers(user), json={"occupancy_status": "VACANT"},
+    )
+    assert manual_vacate.status_code == 409
+
+
+def test_concurrent_household_checkouts_leave_unit_vacant(engine):
+    with Session(engine) as db:
+        society = Society(name=f"Concurrent household {uuid4().hex}", status="ACTIVE")
+        actor = User(person=Person(full_name="Operator"), email=f"{uuid4().hex}@example.com")
+        db.add_all([society, actor])
+        db.flush()
+        building = Building(society_id=society.society_id, name="Concurrent building")
+        db.add(building)
+        db.flush()
+        floor = Floor(building_id=building.building_id, floor_number=1)
+        db.add(floor)
+        db.flush()
+        unit = Unit(
+            society_id=society.society_id, building_id=building.building_id, floor_id=floor.floor_id,
+            unit_number="Race", occupancy_status="OCCUPIED",
+        )
+        db.add(unit)
+        db.flush()
+        people = add_resident_people(db, society.society_id, unit.unit_id, 2)
+        periods = [
+            OccupancyHistory(
+                society_id=society.society_id, unit_id=unit.unit_id, person_id=person.person_id,
+                occupancy_type="TENANT", move_in_date=date(2026, 1, 1), status="ACTIVE",
+            )
+            for person in people
+        ]
+        db.add_all(periods)
+        db.flush()
+        society_id, actor_id, unit_id = society.society_id, actor.user_id, unit.unit_id
+        ids = [period.occupancy_id for period in periods]
+        db.commit()
+
+    barrier = Barrier(2)
+
+    def checkout(occupancy_id):
+        with Session(engine, autoflush=False) as db:
+            barrier.wait(timeout=10)
+            return occupancy_service.check_out(db, society_id, occupancy_id, date(2026, 1, 31), actor_id).status
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        assert list(workers.map(checkout, ids)) == ["INACTIVE", "INACTIVE"]
+    with Session(engine) as db:
+        assert db.get(Unit, unit_id).occupancy_status == "VACANT"
+        assert list(db.scalars(select(Resident.status).where(Resident.unit_id == unit_id))) == [
+            "INACTIVE", "INACTIVE",
+        ]
+        assert list(db.scalars(select(OccupancyHistory.status).where(OccupancyHistory.unit_id == unit_id))) == [
+            "INACTIVE", "INACTIVE",
+        ]
 
 
 def test_occupancy_api_rejects_invalid_dates_with_400(

@@ -50,7 +50,7 @@ class SocietyAdminCreateRequest(BaseModel):
     last_name: str = Field(min_length=1, max_length=100)
     email: EmailStr = Field(max_length=150)
     phone: str | None = Field(default=None, max_length=20)
-    gender: str | None = Field(default=None, max_length=20)
+    gender: str | None = Field(default=None, max_length=30)
     dob: date | None = None
     initial_password: SecretStr = Field(min_length=MIN_PASSWORD_LENGTH, max_length=1024)
 
@@ -93,7 +93,7 @@ class SocietyAdminUpdateRequest(BaseModel):
     first_name: Optional[str] = Field(default=None, min_length=1, max_length=100)
     last_name: Optional[str] = Field(default=None, min_length=1, max_length=100)
     phone: Optional[str] = Field(default=None, max_length=20)
-    gender: Optional[str] = Field(default=None, max_length=20)
+    gender: Optional[str] = Field(default=None, max_length=30)
     dob: Optional[date] = None
     is_active: Optional[bool] = None
 

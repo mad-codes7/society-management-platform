@@ -173,7 +173,7 @@ class LeaseService:
         data: LeaseUpdate,
         actor_user_id: UUID,
     ) -> Lease:
-        lease = self.repository.get(db, society_id, lease_id)
+        lease = self.repository.get(db, society_id, lease_id, for_update=True)
         if lease is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -248,7 +248,7 @@ class LeaseService:
         lease_end_value: str,
         actor_user_id: UUID,
     ) -> Lease:
-        lease = self.repository.get(db, society_id, lease_id)
+        lease = self.repository.get(db, society_id, lease_id, for_update=True)
         if lease is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
