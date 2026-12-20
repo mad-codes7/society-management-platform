@@ -214,6 +214,21 @@ Ownership and lease contracts do not change occupancy by themselves. Their
 existing rows are retained when closed or transferred. Transfer preserves an
 existing end date on the successor and rejects a date outside the source period.
 
+### Onboarding handoff for Madhur
+
+- Approval must establish the resident-to-unit relationship for the same
+  verified person, unit and society before check-in. Create or activate the
+  appropriate membership and roles only after the approval decision.
+- Existing-person linkage requires proof and consent and must handle retries
+  and concurrent approvals transactionally. A matching email or phone is a
+  review signal. Preserve existing person records and legacy links during review.
+- Dependent access stays denied until the relationship, scope, expiry and
+  revocation are verified. Capture who approved the request and keep the
+  decision history.
+- Use the [authentication API contract](authentication.md#api-contract) for
+  session behavior and the [legacy reconciliation policy](phase1-migration-runbook.md#legacy-occupancy-reconciliation)
+  for discrepancies found during onboarding. The approval workflow remains pending.
+
 ## Tenant-Aware Authorization
 
 Authorization must use the authenticated tenant context.
