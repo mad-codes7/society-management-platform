@@ -16,7 +16,9 @@ flutter build apk --debug
 flutter run
 ```
 
-Default preview disables credentials and shows no live records. For a controlled
+Default preview disables credentials and shows no live records. Choose **Explore preview**
+to open the sample household. The preview route is absent when an API is configured.
+For a controlled
 test with synthetic accounts only, run
 `flutter run --dart-define=API_ORIGIN=https://your-approved-host` with the
 reviewed API origin (no path). Missing or malformed origins stay in preview.
@@ -26,7 +28,8 @@ Confirm package identifiers and replace template signing before distribution.
 
 ## Current scope
 
-AK-01 includes provisional Material tokens, sign-in UI and a typed adapter for
+AK-01 includes the navy and teal from UI.pdf p.1, provisional typography and
+spacing, sign-in UI and a typed adapter for
 [auth](../../docs/authentication.md) and [the FastAPI schemas](../../backend/app/modules/auth/schemas.py).
 Sign-in posts email/password, reads effective memberships via /me and stores
 only the refresh credential in platform secure storage per origin. Sign-out
@@ -37,9 +40,27 @@ refresh, expiry and tenant switching remain AK-02 work. Until then sign out
 before closing the app. No production rollout.
 
 Request Om's reviewed OpenAPI version, permission discovery and society labels,
-the team's Figma tokens and two synthetic societies before integration sign-off.
+final design specifications and two synthetic societies before integration sign-off.
+UI.pdf p.2 proposes mobile OTP. The implemented backend uses email and password.
+Keep that contract until the team decides on the authentication flow.
 Confirm onboarding states with Madhur. No guessed endpoints or role grants.
 Tests use simulated responses and in-memory secure storage.
+
+## Preview walkthrough
+
+The signed-out sample UI follows UI.pdf pp.3–8. These are presentation examples,
+not server responses or evidence of Phase 1 acceptance.
+
+1. Open Home and select **Invite visitor**. Enter a fictional name, select a sample
+   time and save. Blank and duplicate drafts are rejected. This check applies only
+   to preview drafts. Server idempotency remains required.
+2. Open **Review courier request** from Home. Approve or reject once and return
+   Home to check the displayed decision. Nothing is sent, no pass is generated
+   and no guard or entry record is affected.
+3. Check Payments, select a sample slot in Services, open Helpdesk, and inspect
+   My household under More. Payments, booking and file uploads are unavailable.
+4. Return to Home and go back to sign-in. Opening the preview again clears
+   sample drafts, decisions and the slot choice.
 
 ## Delivery and review plan
 
@@ -113,9 +134,14 @@ as integrated. No Phase 2 implementation before the Phase 1 gate.
 ## Local evidence • 21 December 2026
 
 - Flutter 3.38.5 and Dart 3.10.4 on Windows. `flutter analyze --no-pub` found no issues.
-- `flutter test --no-pub -r expanded` passed 11 tests with simulated HTTP and storage.
-- `flutter build bundle --debug --no-pub` succeeded. Android installation and launch require separate evidence.
-- Shared Gradle 8.14 cache metadata was unreadable. For an isolated retry in PowerShell use
-  `$env:GRADLE_USER_HOME = Join-Path $env:TEMP 'ght-resident-gradle'` in the build shell.
+- `flutter test --no-pub -r expanded` passed 16 tests including preview navigation,
+  small-screen layout, draft validation, reset, both decisions and exclusion of preview from live mode.
+- `flutter build apk --debug --no-pub` succeeded. Installed on a dedicated Android 13
+  emulator and observed sign-in and the sample dashboard after selecting Explore preview.
+  Android System UI repeatedly stopped responding and launch timing failed. Repeat
+  on a stable device before acceptance. Six sample screens were also inspected
+  using Flutter's test renderer at 390 × 844.
+- Shared Gradle 8.14 cache metadata was unreadable. Use a separate
+  `GRADLE_USER_HOME` on a drive with sufficient free space if this occurs.
 - Pending evidence includes real-device secure storage, iOS build, reviewed contracts,
   two-society integration, hosted CI, team review and stakeholder acceptance.

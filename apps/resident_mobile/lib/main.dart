@@ -3,6 +3,7 @@ import 'package:http/http.dart' as http;
 import 'core/auth_api.dart';
 import 'design_system/theme.dart';
 import 'features/auth/sign_in.dart';
+import 'features/preview/resident_preview.dart';
 
 void main() {
   const url = String.fromEnvironment('API_ORIGIN');
@@ -29,10 +30,7 @@ class ResidentApp extends StatelessWidget {
     debugShowCheckedModeBanner: false,
     routes: {
       '/': (_) => SignIn(api: api),
-      '/preview': (_) => Scaffold(
-        appBar: AppBar(title: const Text("Resident preview")),
-        body: const Center(child: Text('Preview only • No connected society')),
-      ),
+      if (api == null) '/preview': (_) => const ResidentPreview(),
     },
   );
 }
