@@ -31,9 +31,13 @@ debugging. For a hosted server, use HTTPS.
 flutter run --dart-define=API_ORIGIN=https://api.example.org
 ```
 
-Sign in with email and password. Choose a society to see your linked units.
-The server currently returns society and unit IDs. Use **Switch society**
-to change households or **Sign out** to clear the saved session.
+Sign in with email and password, then choose your society. **Household** shows
+your profile, family and emergency contacts. **Vehicles** lists registrations.
+**History** shows occupancy, ownership and leases. These records are read-only.
+
+Use **Switch society** on Home to change societies. The local demo names
+Amber Lantern and Indigo Kite come from the demo setup. Other societies
+show their ID until the API provides names.
 
 ## Check a change
 

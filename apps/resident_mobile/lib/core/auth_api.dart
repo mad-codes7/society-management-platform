@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+part 'household.dart';
+
 class AuthFailure implements Exception {
   final String message;
   final int? status;
@@ -214,6 +216,18 @@ class AuthApi {
     return (await _profile()).memberships;
   });
 
+  String societyLabel(Membership row) {
+    if (origin.scheme == 'http') {
+      switch (row.society) {
+        case '04100000-0000-4000-8000-000000000001':
+          return 'Amber Lantern';
+        case '04100000-0000-4000-8000-000000000002':
+          return 'Indigo Kite';
+      }
+    }
+    return row.society;
+  }
+
   Future<SocietyHome> select(Membership choice) => _serial(() async {
     final profile = await _profile();
     final matches = profile.memberships.where(
@@ -229,7 +243,7 @@ class AuthApi {
     final records = <OwnResidence>[];
     final person = profile.person;
     if (person == null || !_uuid.hasMatch(person)) {
-      return SocietyHome(selected, records);
+      return SocietyHome._(selected, records);
     }
     final rows = await _read('residents/societies/${selected.society}');
     if (rows is! List) throw const AuthFailure('Unexpected resident response.');
@@ -242,17 +256,27 @@ class AuthApi {
             'status': 'ACTIVE',
             'unit_id': String unit,
             'resident_type': String type,
+            'resident_id': String resident,
             'is_primary': bool primary,
             'person': {'person_id': String linked, 'full_name': String name},
           }
           when society == selected.society &&
               owner == person &&
               linked == person &&
-              _uuid.hasMatch(unit)) {
-        records.add((name: name, unit: unit, type: type, primary: primary));
+              _uuid.hasMatch(unit) &&
+              _uuid.hasMatch(resident)) {
+        records.add((
+          id: resident,
+          name: name,
+          unit: unit,
+          type: type,
+          primary: primary,
+          email: row['person']['email'] as String?,
+          mobile: row['person']['mobile'] as String?,
+        ));
       }
     }
-    return SocietyHome(selected, records);
+    return _household(selected, records, person);
   });
 
   Future<void> logout() => _serial(_logout);
@@ -269,10 +293,3 @@ class AuthApi {
 
 final _uuid = RegExp(r'^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$');
 typedef _Profile = ({String? person, List<Membership> memberships});
-typedef OwnResidence = ({String name, String unit, String type, bool primary});
-
-class SocietyHome {
-  const SocietyHome(this.membership, this.records);
-  final Membership membership;
-  final List<OwnResidence> records;
-}

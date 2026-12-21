@@ -37,6 +37,7 @@ http.Response profile(List<String> societies) => ok({
 });
 Map<String, Object> residence(String society, String owner, String name) => {
   'society_id': society,
+  'resident_id': '50000000-0000-4000-8000-000000000001',
   'person_id': owner,
   'status': 'ACTIVE',
   'unit_id': unit,
@@ -178,6 +179,12 @@ void main() {
             case '/api/v1/auth/logout':
               return http.Response('', 204);
             default:
+              if (r.method == 'GET' &&
+                  RegExp(
+                    r'^/api/v1/(properties/societies/[^/]+/units|residents/[^/]+/(family-members|emergency-contacts)|(vehicles|leases|occupancies|ownerships)/societies/[^/]+)$',
+                  ).hasMatch(r.url.path)) {
+                return ok([]);
+              }
               fail('Unexpected request');
           }
         }),
@@ -193,15 +200,15 @@ void main() {
       }
 
       await tap(a);
-      expect(find.text('First household'), findsOneWidget);
+      expect(find.textContaining('First household'), findsOneWidget);
       expect(find.textContaining('Wrong'), findsNothing);
       await tap('Switch society');
-      expect(find.text('First household'), findsNothing);
+      expect(find.textContaining('First household'), findsNothing);
       await tap(b);
-      expect(find.text('Second household'), findsOneWidget);
+      expect(find.textContaining('Second household'), findsOneWidget);
       denied = true;
       await tap('Refresh profile');
-      expect(find.text('Second household'), findsNothing);
+      expect(find.textContaining('Second household'), findsNothing);
       expect(find.textContaining('Access denied'), findsOneWidget);
       await tap('Sign out');
       expect(find.text('Sign in'), findsOneWidget);

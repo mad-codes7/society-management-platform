@@ -108,6 +108,15 @@ class _SignInState extends State<SignIn> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final preview = widget.api == null;
+    if (home case final current?) {
+      return ResidentHome(
+        home: current,
+        label: widget.api!.societyLabel(current.membership),
+        onSwitch: () => load(),
+        onReload: () => load(choice: current.membership),
+        onLogout: submit,
+      );
+    }
     return Scaffold(
       body: SafeArea(
         child: Center(
@@ -127,11 +136,7 @@ class _SignInState extends State<SignIn> with WidgetsBindingObserver {
                   Text('Resident portal', style: theme.textTheme.labelLarge),
                   const SizedBox(height: 8),
                   Text(
-                    home != null
-                        ? 'My household'
-                        : memberships == null
-                        ? 'Welcome home'
-                        : 'Your societies',
+                    memberships == null ? 'Welcome home' : 'Your societies',
                     style: theme.textTheme.headlineLarge,
                   ),
                   const SizedBox(height: 24),
@@ -140,35 +145,27 @@ class _SignInState extends State<SignIn> with WidgetsBindingObserver {
                       semanticsLabel: 'Contacting your society',
                     )
                   else if (memberships case final rows?) ...[
-                    if (home case final current?)
-                      ResidentHome(
-                        home: current,
-                        onSwitch: () => load(),
-                        onReload: () => load(choice: current.membership),
+                    if (error != null)
+                      Text(
+                        error!,
+                        style: TextStyle(color: theme.colorScheme.error),
                       )
-                    else ...[
-                      if (error != null)
-                        Text(
-                          error!,
-                          style: TextStyle(color: theme.colorScheme.error),
-                        )
-                      else if (rows.isEmpty)
-                        const Text(
-                          'No active society memberships. Contact your administrator.',
-                        ),
-                      for (final row in rows)
-                        ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: const Icon(Icons.home_outlined),
-                          title: Text(row.society),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: () => load(choice: row),
-                        ),
-                      TextButton(
-                        onPressed: () => load(),
-                        child: const Text('Refresh societies'),
+                    else if (rows.isEmpty)
+                      const Text(
+                        'No active society memberships. Contact your administrator.',
                       ),
-                    ],
+                    for (final row in rows)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.home_outlined),
+                        title: Text(widget.api!.societyLabel(row)),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => load(choice: row),
+                      ),
+                    TextButton(
+                      onPressed: () => load(),
+                      child: const Text('Refresh societies'),
+                    ),
                     const SizedBox(height: 20),
                     FilledButton(
                       onPressed: submit,
