@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/testing.dart';
 import 'package:resident_mobile/core/auth_api.dart';
@@ -19,11 +20,13 @@ Future<void> tap(WidgetTester t, String text) async {
 
 void main() {
   testWidgets('a configured API removes the entire preview route', (t) async {
+    FlutterSecureStorage.setMockInitialValues({});
     final api = AuthApi(
       Uri.https('resident.example.invalid'),
       MockClient((_) async => fail('unexpected request')),
     );
     await t.pumpWidget(ResidentApp(api: api));
+    await t.pumpAndSettle();
     expect(find.text('Sign in'), findsOneWidget);
     expect(find.text('Explore preview'), findsNothing);
     expect(

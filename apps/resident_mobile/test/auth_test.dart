@@ -66,6 +66,7 @@ void main() {
       }),
     );
     await t.pumpWidget(ResidentApp(api: api));
+    await t.pumpAndSettle();
     await t.tap(find.text('Sign in'));
     await t.pump();
     expect(calls, 0);
@@ -130,6 +131,7 @@ void main() {
         }),
       );
       await t.pumpWidget(ResidentApp(api: api));
+      await t.pumpAndSettle();
       await t.enterText(find.byType(TextField).first, 'a@example.invalid');
       await t.enterText(find.byType(TextField).last, 'test');
       await t.tap(find.text('Sign in'));

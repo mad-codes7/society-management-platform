@@ -1,3 +1,5 @@
+import 'dart:async';
+import '../dashboard/resident_home.dart';
 import 'package:flutter/material.dart';
 import '../../core/auth_api.dart';
 
@@ -8,7 +10,7 @@ class SignIn extends StatefulWidget {
   State<SignIn> createState() => _SignInState();
 }
 
-class _SignInState extends State<SignIn> {
+class _SignInState extends State<SignIn> with WidgetsBindingObserver {
   final email = TextEditingController(), password = TextEditingController();
   final form = GlobalKey<FormState>();
   bool busy = false;
@@ -16,41 +18,88 @@ class _SignInState extends State<SignIn> {
   List<Membership>? memberships;
   @override
   void dispose() {
+    timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     email.dispose();
     password.dispose();
     super.dispose();
   }
 
+  SocietyHome? home;
+  Timer? timer;
+  @override
+  void initState() {
+    super.initState();
+    if (widget.api != null) {
+      WidgetsBinding.instance.addObserver(this);
+      unawaited(load());
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && !busy && memberships != null) {
+      unawaited(load(choice: home?.membership));
+    }
+  }
+
   Future<void> submit() async {
     if (busy) return;
-    final leaving = memberships != null;
-    if (!leaving && !form.currentState!.validate()) return;
+    if (memberships != null) {
+      await load(leaving: true);
+      return;
+    }
+    if (form.currentState!.validate()) await load(signingIn: true);
+  }
+
+  Future<void> load({
+    Membership? choice,
+    bool signingIn = false,
+    bool leaving = false,
+  }) async {
+    if (busy) return;
+    final api = widget.api!;
+    timer?.cancel();
     setState(() {
       busy = true;
       error = null;
+      home = null;
       memberships = null;
     });
     try {
       if (leaving) {
-        await widget.api!.logout();
+        await api.logout();
+      } else if (signingIn) {
+        memberships = await api.login(email.text, password.text);
+        if (mounted) email.clear();
+      } else if (choice != null) {
+        home = await api.select(choice);
+        memberships = [home!.membership];
       } else {
-        final rows = await widget.api!.login(email.text, password.text);
-        if (mounted) {
-          memberships = rows;
-          email.clear();
-        }
+        memberships = await api.restore();
       }
     } on AuthFailure catch (e) {
       error = leaving
           ? 'Local session cleared. Server sign-out could not be confirmed.'
           : e.message;
+      if (api.signedIn) memberships = [];
     } catch (_) {
       error =
           'Secure storage unavailable. Session change could not be confirmed.';
+      if (api.signedIn) memberships = [];
     } finally {
       if (mounted) {
         password.clear();
         setState(() => busy = false);
+        if (error == null && memberships != null) {
+          timer = Timer(api.remaining + const Duration(milliseconds: 100), () {
+            if (mounted &&
+                WidgetsBinding.instance.lifecycleState ==
+                    AppLifecycleState.resumed) {
+              unawaited(load(choice: home?.membership));
+            }
+          });
+        }
       }
     }
   }
@@ -78,7 +127,11 @@ class _SignInState extends State<SignIn> {
                   Text('Resident portal', style: theme.textTheme.labelLarge),
                   const SizedBox(height: 8),
                   Text(
-                    memberships == null ? 'Welcome home' : 'Your societies',
+                    home != null
+                        ? 'My household'
+                        : memberships == null
+                        ? 'Welcome home'
+                        : 'Your societies',
                     style: theme.textTheme.headlineLarge,
                   ),
                   const SizedBox(height: 24),
@@ -87,22 +140,43 @@ class _SignInState extends State<SignIn> {
                       semanticsLabel: 'Contacting your society',
                     )
                   else if (memberships case final rows?) ...[
-                    if (rows.isEmpty)
-                      const Text(
-                        'No active society memberships. Contact your administrator.',
+                    if (home case final current?)
+                      ResidentHome(
+                        home: current,
+                        onSwitch: () => load(),
+                        onReload: () => load(choice: current.membership),
+                      )
+                    else ...[
+                      if (error != null)
+                        Text(
+                          error!,
+                          style: TextStyle(color: theme.colorScheme.error),
+                        )
+                      else if (rows.isEmpty)
+                        const Text(
+                          'No active society memberships. Contact your administrator.',
+                        ),
+                      for (final row in rows)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.home_outlined),
+                          title: Text(row.society),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => load(choice: row),
+                        ),
+                      TextButton(
+                        onPressed: () => load(),
+                        child: const Text('Refresh societies'),
                       ),
-                    for (final row in rows)
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: const Icon(Icons.home_outlined),
-                        title: Text(row.society),
-                      ),
+                    ],
                     const SizedBox(height: 20),
                     FilledButton(
                       onPressed: submit,
                       child: const Text('Sign out'),
                     ),
                   ] else ...[
+                    if (widget.api?.origin.scheme == 'http')
+                      const Text('Local development • Synthetic accounts only'),
                     if (preview)
                       const Padding(
                         padding: EdgeInsets.only(bottom: 16),

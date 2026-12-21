@@ -16,15 +16,24 @@ resets when you leave the preview. No one receives a message or a gate pass.
 
 ## Sign in
 
-For a [running backend](../../README.md) with HTTPS, replace the example
-address with your server's address.
+Start the [backend](../../README.md) on your computer. For an Android
+emulator, use the following command with a synthetic test account.
+
+```sh
+flutter run --dart-define=API_ORIGIN=http://10.0.2.2:8000/api/v1
+```
+
+For a USB device, run `adb reverse tcp:8000 tcp:8000` and use
+`http://localhost:8000/api/v1` instead. HTTP is available only for local
+debugging. For a hosted server, use HTTPS.
 
 ```sh
 flutter run --dart-define=API_ORIGIN=https://api.example.org
 ```
 
-Use a test account's email and password. The app lists your active societies.
-The preview is hidden when you connect to a valid server.
+Sign in with email and password. Choose a society to see your linked units.
+The server currently returns society and unit IDs. Use **Switch society**
+to change households or **Sign out** to clear the saved session.
 
 ## Check a change
 
