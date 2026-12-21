@@ -1,118 +1,33 @@
-# Society Management Platform
+# Society Management Platform · API testing
 
-Backend foundation for the Society Management Platform, developed as an
-API-first modular monolith using FastAPI, SQLAlchemy, PostgreSQL and
-Alembic.
+This branch checks how the backend handles resident records, family members,
+emergency contacts and vehicles. It also checks that people cannot access
+records in another society.
 
-## Prototype 1 Backend
+## Run the tests
 
-Prototype 1 covers:
+Set `TEST_DATABASE_URL` in your terminal to a separate, disposable PostgreSQL
+database. Never point it at your development or production database.
 
--   Platform Super Admin authentication
--   Society creation and management
--   Society Admin creation and assignment
--   Role and permission management
--   Tenant-aware authorization
--   Audit logging and audit-log retrieval
--   Authorized and unauthorized API requests
+From `backend`, run `python -m pytest -q`.
 
-The backend is documented through FastAPI Swagger/OpenAPI.
+See [test results and remaining checks](PROGRESS.md) before the team demo.
+Stakeholder sign-off is still pending.
 
-## Setup
+## Run the API locally
 
-### 1. Start PostgreSQL
+Start PostgreSQL from the project root with `docker compose up -d db`.
 
-From the project root:
+In `backend`, activate a Python virtual environment and install the dependencies
+with `python -m pip install -r requirements.txt`. Use [.env.example](backend/.env.example)
+to set up `backend/.env` with a local database URL and a private signing key.
 
-``` bash
-docker compose up -d db
-```
+On a fresh development database, run these commands from `backend`.
 
-### 2. Configure the backend
-
-Create or configure `backend/.env` with the required database URL and
-`JWT_SECRET_KEY`.
-
-From the `backend` directory:
-
-``` bash
+```sh
 alembic upgrade head
-```
-
-### 3. Create the first Platform Super Admin
-
-Run:
-
-``` bash
-python scripts/create_super_admin.py
-```
-
-Enter the email and password when prompted. The password prompt is
-hidden and the script asks for confirmation before creating the account.
-
-### 4. Start the backend
-
-From `backend`:
-
-``` bash
 python -m uvicorn app.main:app --reload
 ```
 
-Swagger UI:
-
-``` text
-http://127.0.0.1:8000/docs
-```
-
-Swagger can be used to authenticate, authorize requests, manage
-societies, test permissions and view audit logs.
-
-## Run the Backend Tests
-
-Use a separate PostgreSQL database for testing.
-
-Start PostgreSQL:
-
-``` bash
-docker compose up -d db
-```
-
-Configure the normal and test database URLs using
-`backend/.env.test.example`.
-
-From `backend`:
-
-``` bash
-alembic upgrade head
-python -m pytest -q
-```
-
-The Prototype 1 backend was validated with 34 PostgreSQL tests passing,
-along with a clean Alembic upgrade and successful OpenAPI generation.
-
-## Architecture
-
-The backend follows an API-first modular monolith architecture:
-
-``` text
-Router
-  -> Schema / Validation
-  -> Service / Use Case
-  -> Repository
-  -> SQLAlchemy
-  -> PostgreSQL
-```
-
-Authentication, tenant resolution and authorization are handled through
-reusable backend dependencies.
-
-Society-level tenant isolation is enforced through `SocietyMembership`
-and related authorization checks.
-
-## Prototype 1 Release
-
-Release tag:
-
-``` text
-prototype-1-backend
-```
+Open [Swagger](http://localhost:8000/docs) to try the API.
+If you need a first platform administrator, run `python scripts/create_super_admin.py` from `backend`.
