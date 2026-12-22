@@ -25,6 +25,20 @@ and the [legacy occupancy reconciliation policy](docs/phase1-migration-runbook.m
 
 ## Setup
 
+For frontend development, use the
+[two-society demo quick start](docs/frontend-integration.md#local-quick-start)
+and the [demo account list](docs/frontend-integration.md#demo-accounts).
+The local stack targets Python 3.12 and PostgreSQL 16, matching CI.
+
+For an existing marked and migrated local demo database, start from `backend`
+with its virtual environment and database settings loaded:
+
+```powershell
+python -m alembic upgrade head
+python -m scripts.seed_demo --development-only
+python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
 ### 1. Start PostgreSQL
 
 From the project root:
