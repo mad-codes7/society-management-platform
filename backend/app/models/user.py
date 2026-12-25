@@ -81,6 +81,7 @@ class SocietyMembership(Base, TimestampMixin):
             name="uq_society_memberships_user_society",
         ),
         Index("ix_society_memberships_user_id", "user_id"),
+        UniqueConstraint("society_id", "membership_id", name="uq_memberships_society_id"),
         Index("ix_society_memberships_society_id", "society_id"),
         Index("ix_society_memberships_status", "status"),
         CheckConstraint("left_at IS NULL OR left_at >= joined_at", name="ck_society_memberships_valid_dates"),
