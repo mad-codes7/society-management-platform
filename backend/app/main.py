@@ -2,6 +2,7 @@ from fastapi import FastAPI
 
 from app.modules.auth.router import router as auth_router
 from app.modules.audit.router import router as audit_router
+from app.modules.gates.router import router as gate_router
 from app.modules.leases.router import router as lease_router
 from app.modules.ownership.router import router as ownership_router
 from app.modules.property.router import router as property_router
@@ -27,6 +28,7 @@ app.include_router(occupancy_router)
 app.include_router(auth_router)
 app.include_router(audit_router)
 app.include_router(rbac_router)
+app.include_router(gate_router)
 
 
 @app.get("/health")

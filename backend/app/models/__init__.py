@@ -5,6 +5,7 @@ from app.models.rbac import Permission, Role, RolePermission, UserRole
 from app.models.user import SocietyMembership, User
 from app.models.audit import AuditLog
 from app.models.auth_session import AuthSession, LoginRateWindow, RefreshCredential
+from app.models.gate import Gate, GuardAssignment, GuardDevice
 from app.models.history import Lease, OccupancyHistory, Ownership, Vehicle
 
 __all__ = [
@@ -28,6 +29,9 @@ __all__ = [
     "AuthSession",
     "RefreshCredential",
     "LoginRateWindow",
+    "Gate",
+    "GuardAssignment",
+    "GuardDevice",
     "Ownership",
     "Lease",
     "OccupancyHistory",

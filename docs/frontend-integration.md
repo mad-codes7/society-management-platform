@@ -159,7 +159,7 @@ The following request lines use the base URL above and a bearer token.
 | Resident history | `GET /api/v1/{resource}/societies/{society_id}` for `occupancies`, `ownerships`, `leases`, and `vehicles` returns personally linked records. The other lease party's person ID is redacted in self-service. |
 | Society Admin | `GET /api/v1/properties/societies/{society_id}/units`, resident and history lists, and permitted property and resident writes within the selected society. Audit list uses `GET /api/v1/audit-logs?society_id={society_id}`. |
 | Platform Super Admin | `GET /api/v1/societies`, platform society administration, and the existing `/api/v1/auth/society-admins` and `/api/v1/rbac` administration routes. |
-| Security Guard | Email/password login, `GET /api/v1/auth/me`, refresh and logout. The seeded Guard role has no permission to read resident, property or visitor records. |
+| Security Guard | Email/password login, `GET /api/v1/auth/me`, refresh and logout, own gate assignments, device enrollment and online gate authorization. See [guard, gate and device integration](guard-gate-device-authorization.md). |
 
 For the Amber owner, request
 `GET /api/v1/residents/societies/04100000-0000-4000-8000-000000000001`.

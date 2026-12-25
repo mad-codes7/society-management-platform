@@ -100,7 +100,7 @@ def test_ownership_api_fixture_uses_migrated_share_validation(engine) -> None:
             )
         }
 
-    assert revision == "0ce6915ab2df"
+    assert revision == "3d7ab42e91c6"
     assert triggers["ownerships_serialize_writes"] == (False, False)
     assert triggers["ownerships_validate_share_totals"] == (True, True)
 
