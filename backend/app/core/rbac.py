@@ -11,16 +11,9 @@ from app.core.dependencies import TenantContext, get_tenant_context
 from app.models.rbac import Permission, Role, RolePermission, UserRole
 
 
-def tenant_permission_codes(
-    db: Session, tenant_context: TenantContext, *permission_codes: str
-) -> set[str]:
-    """Return the requested action grants for an already authorized tenant."""
-    # Only the platform-admin path in tenant resolution omits a membership.
-    if tenant_context.membership_id is None:
-        return set(permission_codes)
-
-    statement = (
-        select(Permission.code)
+def effective_grants(membership_id: UUID, *permission_codes: str):
+    return (
+        select(Permission.code, UserRole.valid_to)
         .join(
             RolePermission,
             RolePermission.permission_id == Permission.permission_id,
@@ -28,7 +21,7 @@ def tenant_permission_codes(
         .join(UserRole, UserRole.role_id == RolePermission.role_id)
         .join(Role, Role.role_id == UserRole.role_id)
         .where(
-            UserRole.membership_id == tenant_context.membership_id,
+            UserRole.membership_id == membership_id,
             Role.is_active.is_(True),
             Permission.code.in_(permission_codes),
             UserRole.status == "ACTIVE",
@@ -36,7 +29,15 @@ def tenant_permission_codes(
             (UserRole.valid_to.is_(None) | (UserRole.valid_to > func.now())),
         )
     )
-    return set(db.scalars(statement))
+
+
+def tenant_permission_codes(
+    db: Session, tenant_context: TenantContext, *permission_codes: str
+) -> set[str]:
+    """Return the requested action grants for an already authorized tenant."""
+    if tenant_context.membership_id is None:
+        return set(permission_codes)
+    return set(db.scalars(effective_grants(tenant_context.membership_id, *permission_codes)))
 
 
 def check_tenant_permission(
