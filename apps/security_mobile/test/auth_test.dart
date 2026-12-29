@@ -30,6 +30,7 @@ http.Response _meResponse(
   List<String> activeSocieties, {
   bool isSuperAdmin = false,
   bool isActive = true,
+  bool includeGrants = false,
 }) => http.Response(
   jsonEncode({
     'user_id': _userId,
@@ -42,6 +43,13 @@ http.Response _meResponse(
           'membership_id': '20000000-0000-4000-8000-00000000000${i + 1}',
           'society_id': activeSocieties[i],
           'status': 'ACTIVE',
+          if (includeGrants) ...{
+            'society_name': i == 0 ? 'Amber Custom Name' : 'Indigo Custom Name',
+            'roles': i == 0 ? ['security_guard'] : ['tenant'],
+            'permissions': i == 0
+                ? ['society:read', 'visitor:gate:operate']
+                : ['society:read'],
+          },
         },
     ],
   }),
@@ -90,6 +98,27 @@ void main() {
       );
     });
   }
+
+  test('parses extended /auth/me society names, roles, and permissions', () async {
+    final api = GuardAuthApi(
+      _origin,
+      MockClient((req) async {
+        if (req.url.path.endsWith('/login')) return _tokenResponse('a');
+        if (req.url.path.endsWith('/me')) {
+          return _meResponse([_societyA, _societyB], includeGrants: true);
+        }
+        fail('unexpected ${req.url.path}');
+      }),
+    );
+
+    final session = await api.login('demo.dual@example.com', 'sample-password');
+    expect(session.memberships[0].displaySocietyName, 'Amber Custom Name');
+    expect(session.memberships[0].hasGrantsContext, isTrue);
+    expect(session.memberships[0].canOperateGate, isTrue);
+    expect(session.memberships[0].roles, ['security_guard']);
+    expect(session.memberships[1].displaySocietyName, 'Indigo Custom Name');
+    expect(session.memberships[1].canOperateGate, isFalse);
+  });
 
   test('serializes concurrent restore calls with single token rotation', () async {
     var refreshCalls = 0;
@@ -185,7 +214,7 @@ void main() {
     );
   });
 
-  test('PR #20: fetches assigned gates, pairs device in secure storage, and authorizes', () async {
+  test('PR #20: generic 403 on authorize preserves enrolled device credential', () async {
     var authzStatus = 200;
     final api = GuardAuthApi(
       _origin,
@@ -225,7 +254,7 @@ void main() {
           case '/api/v1/societies/$_societyA/gates/$_gateId/authorize':
             expect(req.headers['X-Guard-Device-Key'], 'active-device-key-999');
             if (authzStatus == 403) {
-              return http.Response('{"detail":"Device revoked"}', 403);
+              return http.Response('{"detail":"Forbidden"}', 403);
             }
             return http.Response(
               jsonEncode({
@@ -265,7 +294,7 @@ void main() {
     expect(authz.assignmentId, _assignmentId);
     expect(authz.offlineAdmissionEnabled, isFalse);
 
-    // Revocation (403) clears cached device key from secure storage.
+    // Generic 403 MUST NOT delete the enrolled device credential automatically.
     authzStatus = 403;
     await expectLater(
       api.authorizeGate(
@@ -274,6 +303,19 @@ void main() {
         gateId: _gateId,
       ),
       throwsA(isA<GuardAuthFailure>().having((e) => e.status, 'status', 403)),
+    );
+    final retained = await api.enrolledDeviceFor(
+      userId: _userId,
+      societyId: _societyA,
+      gateId: _gateId,
+    );
+    expect(retained?.deviceId, _deviceId);
+
+    // Explicit clear removes it.
+    await api.clearEnrolledDevice(
+      userId: _userId,
+      societyId: _societyA,
+      gateId: _gateId,
     );
     expect(
       await api.enrolledDeviceFor(

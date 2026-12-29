@@ -144,32 +144,50 @@ class OfflineQueueView extends StatelessWidget {
     required this.membership,
     required this.gate,
     required this.queuedEvents,
+    required this.guardUserId,
+    required this.deviceId,
+    required this.isPreview,
   });
 
   final GuardMembership membership;
   final GateSummary gate;
   final List<QueuedGateEvent> queuedEvents;
+  final String guardUserId;
+  final String? deviceId;
+  final bool isPreview;
 
   @override
   Widget build(BuildContext context) {
     final pendingCount = queuedEvents
         .where((event) => event.status == QueueEventStatus.pending)
         .length;
+    final scopeDevice = deviceId != null
+        ? (deviceId!.length > 8 ? deviceId!.substring(0, 8) : deviceId!)
+        : 'unenrolled';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 14,
       children: [
         Panel(
-          'Local offline queue',
+          isPreview ? 'Preview offline queue' : 'Operational offline queue',
           [
             Text(
-              'Partitioned for ${membership.displaySocietyName} • ${gate.name} (${gate.code}).',
+              'Scoped to Guard ${guardUserId.substring(0, 8)} • Device $scopeDevice • '
+              '${membership.displaySocietyName} • ${gate.name} (${gate.code}).',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            Text(
+              isPreview
+                  ? 'Stored in isolated preview SQLite database; never exported to events:sync.'
+                  : 'Stored in operational SQLite database; synced only when server enables offline admission.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
             if (queuedEvents.isEmpty)
-              const Text(
-                'No queued gate events for this gate yet. Synthetic entries saved locally appear here.',
+              Text(
+                deviceId == null
+                    ? 'Enroll this device on the Gate tab before viewing device-scoped records.'
+                    : 'No queued gate events for this guard, device, society, and gate yet.',
               )
             else
               for (final event in queuedEvents) ...[
@@ -182,11 +200,12 @@ class OfflineQueueView extends StatelessWidget {
                         spacing: 3,
                         children: [
                           Text(
-                            '#${event.deviceSeq} • ${event.eventType}',
+                            '#${event.deviceSeq} • ${event.eventType} (${event.source.dbValue})',
                             style: const TextStyle(fontWeight: FontWeight.bold),
                           ),
                           Text(
-                            'Visit ${event.visitId.substring(0, 8)} • Guard ${event.guardUserId.substring(0, 8)}',
+                            'Visit ${event.visitId.substring(0, 8)} • '
+                            '${event.hasQrProof ? 'QR encrypted (AES-256-GCM)' : 'No QR proof'}',
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                           Text(
@@ -218,13 +237,14 @@ class OfflineQueueView extends StatelessWidget {
           tagTone: pendingCount > 0 ? StatusTone.warning : StatusTone.neutral,
         ),
         const Panel(
-          'Replay & sign-out safety',
+          'Replay, encryption & sign-out safety',
           [
             Text(
-              'Events stay saved in SQLite with monotonic device sequences and replay markers (PR #19 contract). Signing out clears session tokens while keeping pending events under the original guard identity.',
+              'Pending QR evidence is encrypted with AES-256-GCM using an OS keystore key and cleared on acknowledgement (PR #19 contract). '
+              'Preview events are isolated from operational sync batches. Signing out clears session tokens while preserving queued events under the original guard, device, society, and gate.',
             ),
           ],
-          tag: 'SQLite transactional',
+          tag: 'AES-GCM + SQLite',
         ),
       ],
     );
@@ -266,6 +286,11 @@ class GuardAccountView extends StatelessWidget {
           [
             SelectableText('Guard user ID: $guardUserId'),
             Text('Society: ${membership.displaySocietyName}'),
+            if (membership.hasGrantsContext)
+              Text(
+                'Roles: ${membership.roles.isEmpty ? 'none' : membership.roles.join(', ')} • '
+                'Gate grant: ${membership.canOperateGate ? 'visitor:gate:operate' : 'missing'}',
+              ),
             Text(
               gate != null
                   ? 'Assigned gate: ${gate!.name} (${gate!.code})'

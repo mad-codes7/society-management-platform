@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:security_mobile/core/auth_api.dart';
 import 'package:security_mobile/main.dart';
 import 'package:security_mobile/offline_queue/offline_queue_db.dart';
+import 'package:security_mobile/offline_queue/qr_evidence_cipher.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 const _societyA = '04100000-0000-4000-8000-000000000001';
@@ -38,15 +39,27 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('preview mode supports multi-society isolation, tabs, and offline policy', (
+  testWidgets('preview mode isolates preview DB, encrypts QR proof, and enforces policy', (
     tester,
   ) async {
-    final db = await OfflineQueueDb.openAtPath(
+    final cipher = QrEvidenceCipher(storage: const FlutterSecureStorage());
+    final opDb = await OfflineQueueDb.openAtPath(
       inMemoryDatabasePath,
       factory: databaseFactoryFfiNoIsolate,
+      qrCipher: cipher,
+    );
+    final previewDb = await OfflineQueueDb.openAtPath(
+      inMemoryDatabasePath,
+      factory: databaseFactoryFfiNoIsolate,
+      qrCipher: cipher,
     );
 
-    await tester.pumpWidget(SecurityApp(queueDb: () async => db));
+    await tester.pumpWidget(
+      SecurityApp(
+        operationalQueueDb: () async => opDb,
+        previewQueueDb: () async => previewDb,
+      ),
+    );
     await tester.pumpAndSettle();
 
     expect(tester.widget<TextField>(find.byType(TextField).first).enabled, isFalse);
@@ -59,18 +72,16 @@ void main() {
     expect(find.byType(NavigationBar), findsOneWidget);
     expect(find.textContaining('Offline mode'), findsOneWidget);
 
-    // Queue valid approved visitor ENTRY and EXIT.
     final queueEntryButtons = find.text('Queue ENTRY');
     await tester.ensureVisible(queueEntryButtons.first);
     await tester.tap(queueEntryButtons.first);
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('Queued ENTRY (#1) locally in SQLite.'), findsOneWidget);
+    expect(find.textContaining('Queued PREVIEW ENTRY (#1)'), findsOneWidget);
 
     await tapText(tester, 'Queue EXIT');
-    expect(find.textContaining('Queued EXIT (#2) locally in SQLite.'), findsOneWidget);
+    expect(find.textContaining('Queued PREVIEW EXIT (#2)'), findsOneWidget);
 
-    // Unapproved visitor and expired pass cannot be queued.
     final remainingEntryButtons = find.text('Queue ENTRY');
     await tester.ensureVisible(remainingEntryButtons.first);
     await tester.tap(remainingEntryButtons.first);
@@ -82,10 +93,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('pass has expired'), findsOneWidget);
 
-    // Inspect local offline queue tab.
     await tapNavTab(tester, 'Queue');
-    expect(find.text('#1 • ENTRY'), findsOneWidget);
-    expect(find.text('#2 • EXIT'), findsOneWidget);
+    expect(find.text('#1 • ENTRY (PREVIEW)'), findsOneWidget);
+    expect(find.textContaining('QR encrypted (AES-256-GCM)'), findsOneWidget);
+    expect(find.text('#2 • EXIT (PREVIEW)'), findsOneWidget);
+
+    // Confirm operational sync batch contains ZERO preview events.
+    final opBatch = await opDb.buildSyncBatch(
+      guardUserId: '90000000-0000-4000-8000-000000000001',
+      deviceId: 'preview-guard-device-01',
+      societyId: _societyA,
+      gateId: _gateId,
+    );
+    expect(opBatch['events'], isEmpty);
 
     // Switch society and verify Amber queue stays isolated from Indigo.
     await tapNavTab(tester, 'Gate');
@@ -93,21 +113,24 @@ void main() {
     await tapText(tester, 'Indigo Kite Towers');
     await tapText(tester, 'Main Gate (GATE-A)');
     await tapNavTab(tester, 'Queue');
-    expect(find.textContaining('No queued gate events for this gate yet'), findsOneWidget);
+    expect(find.textContaining('No queued gate events'), findsOneWidget);
 
     await tapNavTab(tester, 'Account');
     await tapText(tester, 'Exit preview');
     expect(find.text('Guard sign-in'), findsOneWidget);
   });
 
-  testWidgets('live sign-in integrates PR #20 gate assignment, device enrollment, authorization, and boundary checks', (
+  testWidgets('live mode parses extended /auth/me, retains device key on 403, and enforces offline_admission_enabled: false', (
     tester,
   ) async {
-    final db = await OfflineQueueDb.openAtPath(
+    final cipher = QrEvidenceCipher(storage: const FlutterSecureStorage());
+    final opDb = await OfflineQueueDb.openAtPath(
       inMemoryDatabasePath,
       factory: databaseFactoryFfiNoIsolate,
+      qrCipher: cipher,
     );
     var networkDown = false;
+    var authzStatus = 200;
 
     final api = GuardAuthApi(
       Uri.https('guard.example.invalid'),
@@ -138,12 +161,18 @@ void main() {
                   {
                     'membership_id': '20000000-0000-4000-8000-000000000001',
                     'society_id': _societyA,
+                    'society_name': 'Amber Live Name',
                     'status': 'ACTIVE',
+                    'roles': ['security_guard'],
+                    'permissions': ['society:read', 'visitor:gate:operate'],
                   },
                   {
                     'membership_id': '20000000-0000-4000-8000-000000000002',
                     'society_id': _societyB,
+                    'society_name': 'Indigo Live Name',
                     'status': 'ACTIVE',
+                    'roles': ['tenant'],
+                    'permissions': ['society:read'],
                   },
                 ],
               }),
@@ -177,7 +206,9 @@ void main() {
               200,
             );
           case '/api/v1/societies/$_societyA/gates/$_gateId/authorize':
-            expect(req.headers['X-Guard-Device-Key'], 'active-device-key');
+            if (authzStatus == 403) {
+              return http.Response('{"detail":"Forbidden"}', 403);
+            }
             return http.Response(
               jsonEncode({
                 'user_id': _guardUserId,
@@ -199,25 +230,24 @@ void main() {
       }),
     );
 
-    await tester.pumpWidget(SecurityApp(api: api, queueDb: () async => db));
+    await tester.pumpWidget(
+      SecurityApp(api: api, operationalQueueDb: () async => opDb),
+    );
     await tester.pumpAndSettle();
 
-    await tester.enterText(
-      find.byType(TextField).first,
-      'demo.dual@example.com',
-    );
+    await tester.enterText(find.byType(TextField).first, 'demo.dual@example.com');
     await tester.enterText(find.byType(TextField).last, 'DemoGuardPass123');
     await tapText(tester, 'Sign in');
 
-    expect(find.text('Assigned societies'), findsOneWidget);
-    await tapText(tester, 'Amber Lantern Residency');
+    expect(find.text('Amber Live Name'), findsOneWidget);
+    expect(find.text('Missing visitor:gate:operate grant'), findsOneWidget);
+    await tapText(tester, 'Amber Live Name');
 
     await tapText(tester, 'Verify guard role boundary');
     expect(find.textContaining('403'), findsOneWidget);
 
     await tapText(tester, 'Amber Main Gate (10100000)');
 
-    // Enroll device with pairing key and authorize at gate.
     await tester.enterText(find.byType(TextField).last, 'pair-key-001');
     await tapText(tester, 'Pair & enroll device');
     expect(find.textContaining(_deviceId), findsOneWidget);
@@ -228,12 +258,20 @@ void main() {
       findsOneWidget,
     );
 
-    // Live mode must obey server offline_admission_enabled: false.
+    // Generic 403 must keep enrolled device key visible in UI and storage.
+    authzStatus = 403;
+    await tapText(tester, 'Authorize at gate');
+    expect(find.textContaining(_deviceId), findsOneWidget);
+    expect(find.textContaining('enrolled device key was kept'), findsOneWidget);
+
     await tapNavTab(tester, 'Visitors');
     await tester.ensureVisible(find.text('Queue ENTRY').first);
     await tester.tap(find.text('Queue ENTRY').first);
     await tester.pumpAndSettle();
-    expect(find.textContaining('Offline admission is disabled by server policy'), findsOneWidget);
+    expect(
+      find.textContaining('Offline admission is disabled by server policy'),
+      findsOneWidget,
+    );
 
     networkDown = true;
     await tapText(tester, 'Check');

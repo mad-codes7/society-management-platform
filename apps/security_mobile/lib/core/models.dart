@@ -2,16 +2,35 @@ import 'package:flutter/foundation.dart';
 
 @immutable
 class GuardMembership {
-  const GuardMembership({required this.id, required this.societyId});
+  const GuardMembership({
+    required this.id,
+    required this.societyId,
+    this.societyName,
+    this.roles = const [],
+    this.permissions = const [],
+    this.hasGrantsContext = false,
+  });
 
   final String id;
   final String societyId;
+  final String? societyName;
+  final List<String> roles;
+  final List<String> permissions;
+  final bool hasGrantsContext;
 
-  String get displaySocietyName => switch (societyId) {
-    '04100000-0000-4000-8000-000000000001' => 'Amber Lantern Residency',
-    '04100000-0000-4000-8000-000000000002' => 'Indigo Kite Towers',
-    _ => 'Society ${societyId.substring(0, 8)}',
-  };
+  bool get canOperateGate => permissions.contains('visitor:gate:operate');
+
+  String get displaySocietyName {
+    final trimmed = societyName?.trim();
+    if (trimmed != null && trimmed.isNotEmpty) {
+      return trimmed;
+    }
+    return switch (societyId) {
+      '04100000-0000-4000-8000-000000000001' => 'Amber Lantern Residency',
+      '04100000-0000-4000-8000-000000000002' => 'Indigo Kite Towers',
+      _ => 'Society ${societyId.substring(0, 8)}',
+    };
+  }
 }
 
 @immutable
@@ -123,7 +142,7 @@ class OfflineQueuePolicy {
     required bool isApproved,
     required bool isPassExpired,
     required bool sessionExpired,
-    bool offlineAdmissionEnabled = true,
+    bool offlineAdmissionEnabled = false,
     String? entryEventId,
   }) {
     if (!offlineAdmissionEnabled) {

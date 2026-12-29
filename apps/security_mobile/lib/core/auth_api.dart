@@ -251,7 +251,30 @@ class GuardAuthApi {
           'society_id': String societyId,
           'status': 'ACTIVE',
         } when _uuid.hasMatch(id) && _uuid.hasMatch(societyId)) {
-          active.add(GuardMembership(id: id, societyId: societyId));
+          final societyName = row['society_name'] is String
+              ? row['society_name'] as String
+              : null;
+          final rawRoles = row['roles'];
+          final rawPermissions = row['permissions'];
+          final hasGrants = rawRoles is List && rawPermissions is List;
+          final roles = rawRoles is List
+              ? List<String>.unmodifiable(rawRoles.whereType<String>().toList()..sort())
+              : const <String>[];
+          final permissions = rawPermissions is List
+              ? List<String>.unmodifiable(
+                  rawPermissions.whereType<String>().toList()..sort(),
+                )
+              : const <String>[];
+          active.add(
+            GuardMembership(
+              id: id,
+              societyId: societyId,
+              societyName: societyName,
+              roles: roles,
+              permissions: permissions,
+              hasGrantsContext: hasGrants,
+            ),
+          );
         }
       }
       return GuardSessionInfo(userId: userId, memberships: active);
@@ -470,8 +493,13 @@ class GuardAuthApi {
       }
       throw const GuardAuthFailure('Unexpected gate authorization response.');
     } on GuardAuthFailure catch (error) {
+      // Generic 403 does not distinguish revoked keys from inactive gates or
+      // expired assignments, so keep the enrolled device key until explicit reset.
       if (error.status == 403) {
-        await storage.delete(key: storageSlot);
+        throw const GuardAuthFailure(
+          'Access denied (403). Your enrolled device key was kept; check gate status, shift assignment, or re-enroll only if revoked.',
+          status: 403,
+        );
       }
       rethrow;
     }

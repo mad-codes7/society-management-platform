@@ -51,10 +51,15 @@ Synthetic guard test accounts (seeded locally):
 - `demo.indigo.guard@example.com` (Indigo Kite Towers)
 - `demo.dual@example.com` (Society Admin in Amber Lantern, Security Guard in Indigo Kite)
 
-## Offline Queue Contract (PR #19)
+## Offline Queue Contract (PR #19 & PR #21 Review)
 
-- Local SQLite (`offline_gate_events`, `device_sync_state`, `local_replay_markers`) allocates monotonic `device_seq` and replay markers in one transaction, and exports oldest-first batches (`buildSyncBatch`, max 50 items) matching `POST .../gates/{gate_id}/events:sync`.
-- Signing out clears access/refresh session tokens while keeping queued offline events under the original `guard_user_id`, `society_id`, and `gate_id`.
+- Offline admission is **disabled by default** (`OfflineQueuePolicy` and `OfflineQueueDb.enqueueGateEvent` default to `offlineAdmissionEnabled: false`).
+- Preview events are isolated in `security_preview_queue.db` with `event_source = 'PREVIEW'`; operational events use `security_offline_queue.db` with `event_source = 'OPERATIONAL'`. `buildSyncBatch` exports **only** `OPERATIONAL` rows and strictly filters by `(guard_user_id, device_id, society_id, gate_id)`.
+- Pending QR evidence is encrypted at rest with **AES-256-GCM** (`QrEvidenceCipher` + `cryptography`, key stored solely in `FlutterSecureStorage`, AAD-bound to event and scope metadata). `qr_proof_encrypted` is decrypted only in memory inside `buildSyncBatch` and purged on `SYNCED`.
+- Generic `403` responses on `/authorize` **preserve** the enrolled device credential in secure storage (only explicit reset or re-enrollment clears it).
+- Main Android manifest declares `android.permission.INTERNET` for release and profile builds.
+- `/auth/me` parses `society_name`, `roles`, and `permissions` (including `visitor:gate:operate`) when provided by the backend.
+- Signing out clears access/refresh session tokens while keeping queued offline events under the original `guard_user_id`, `device_id`, `society_id`, and `gate_id`.
 
 ## Verification
 

@@ -22,10 +22,16 @@ void main() {
 }
 
 class SecurityApp extends StatelessWidget {
-  const SecurityApp({super.key, this.api, this.queueDb});
+  const SecurityApp({
+    super.key,
+    this.api,
+    this.operationalQueueDb,
+    this.previewQueueDb,
+  });
 
   final GuardAuthApi? api;
-  final Future<OfflineQueueDb> Function()? queueDb;
+  final Future<OfflineQueueDb> Function()? operationalQueueDb;
+  final Future<OfflineQueueDb> Function()? previewQueueDb;
 
   @override
   Widget build(BuildContext context) {
@@ -33,7 +39,11 @@ class SecurityApp extends StatelessWidget {
       title: 'Society Security Guard',
       theme: securityTheme,
       debugShowCheckedModeBanner: false,
-      home: GuardSignInScreen(api: api, queueDb: queueDb),
+      home: GuardSignInScreen(
+        api: api,
+        operationalQueueDb: operationalQueueDb,
+        previewQueueDb: previewQueueDb,
+      ),
     );
   }
 }

@@ -14,13 +14,15 @@ class GuardSignInScreen extends StatefulWidget {
   const GuardSignInScreen({
     super.key,
     this.api,
-    this.queueDb,
-    this.deviceId = 'local-guard-device-01',
+    this.operationalQueueDb,
+    this.previewQueueDb,
+    this.previewDeviceId = 'preview-guard-device-01',
   });
 
   final GuardAuthApi? api;
-  final Future<OfflineQueueDb> Function()? queueDb;
-  final String deviceId;
+  final Future<OfflineQueueDb> Function()? operationalQueueDb;
+  final Future<OfflineQueueDb> Function()? previewQueueDb;
+  final String previewDeviceId;
 
   @override
   State<GuardSignInScreen> createState() => _GuardSignInScreenState();
@@ -49,7 +51,8 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
   EnrolledDeviceInfo? enrolledDevice;
   GateAuthorization? gateAuthorization;
   List<QueuedGateEvent> queuedEvents = const [];
-  OfflineQueueDb? _db;
+  OfflineQueueDb? _operationalDb;
+  OfflineQueueDb? _previewDb;
   Timer? _refreshTimer;
 
   static const _previewGuardUserId = '90000000-0000-4000-8000-000000000001';
@@ -57,12 +60,26 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
     GuardMembership(
       id: '80000000-0000-4000-8000-000000000001',
       societyId: '04100000-0000-4000-8000-000000000001',
+      societyName: 'Amber Lantern Residency',
+      roles: ['security_guard'],
+      permissions: ['society:read', 'visitor:gate:operate'],
+      hasGrantsContext: true,
     ),
     GuardMembership(
       id: '80000000-0000-4000-8000-000000000002',
       societyId: '04100000-0000-4000-8000-000000000002',
+      societyName: 'Indigo Kite Towers',
+      roles: ['security_guard'],
+      permissions: ['society:read', 'visitor:gate:operate'],
+      hasGrantsContext: true,
     ),
   ];
+
+  QueueEventSource get _activeSource =>
+      previewActive ? QueueEventSource.preview : QueueEventSource.operational;
+
+  String? get _activeDeviceId =>
+      previewActive ? widget.previewDeviceId : enrolledDevice?.deviceId;
 
   @override
   void initState() {
@@ -82,7 +99,8 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
     emailController.dispose();
     passwordController.dispose();
     pairingKeyController.dispose();
-    unawaited(_db?.close());
+    unawaited(_operationalDb?.close());
+    unawaited(_previewDb?.close());
     super.dispose();
   }
 
@@ -93,24 +111,40 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
     }
   }
 
-  Future<OfflineQueueDb> _ensureDb() async {
-    if (_db != null) return _db!;
-    final opened = widget.queueDb != null
-        ? await widget.queueDb!()
-        : await OfflineQueueDb.openDefault();
-    _db = opened;
+  Future<OfflineQueueDb> _ensureDb({required bool preview}) async {
+    if (preview) {
+      if (_previewDb != null) return _previewDb!;
+      final opened = widget.previewQueueDb != null
+          ? await widget.previewQueueDb!()
+          : await OfflineQueueDb.openDefault(preview: true);
+      _previewDb = opened;
+      return opened;
+    }
+    if (_operationalDb != null) return _operationalDb!;
+    final opened = widget.operationalQueueDb != null
+        ? await widget.operationalQueueDb!()
+        : await OfflineQueueDb.openDefault(preview: false);
+    _operationalDb = opened;
     return opened;
   }
 
   Future<void> _reloadQueue() async {
+    final activeSession = session;
     final society = selectedSociety;
     final gate = selectedGate;
-    if (society == null || gate == null) {
+    final deviceId = _activeDeviceId;
+    if (activeSession == null ||
+        society == null ||
+        gate == null ||
+        deviceId == null) {
       if (mounted) setState(() => queuedEvents = const []);
       return;
     }
-    final db = await _ensureDb();
+    final db = await _ensureDb(preview: previewActive);
     final rows = await db.listEvents(
+      source: _activeSource,
+      guardUserId: activeSession.userId,
+      deviceId: deviceId,
       societyId: society.societyId,
       gateId: gate.gateId,
     );
@@ -275,6 +309,7 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
         gateAuthorization = null;
         deviceStatusMessage = 'Device enrolled and stored in secure storage.';
       });
+      unawaited(_reloadQueue());
     } on GuardAuthFailure catch (failure) {
       if (mounted) {
         setState(() {
@@ -312,13 +347,10 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
       });
     } on GuardAuthFailure catch (failure) {
       if (!mounted) return;
-      final cleared = failure.status == 403;
+      // Do not remove enrolledDevice on a generic 403; only clear on explicit reset.
       setState(() {
         isOffline = failure.isNetworkError || api.networkOffline;
-        if (cleared) {
-          enrolledDevice = null;
-          gateAuthorization = null;
-        }
+        gateAuthorization = null;
         deviceStatusMessage = failure.message;
       });
     }
@@ -344,6 +376,7 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
       setState(() {
         enrolledDevice = null;
         gateAuthorization = null;
+        queuedEvents = const [];
         deviceStatusMessage = 'Local device key cleared from secure storage.';
       });
     }
@@ -422,7 +455,7 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
   }
 
   Future<void> _handleQueueEntry(ExpectedVisitor visitor) async {
-    await _enqueueSyntheticEvent(
+    await _enqueueEvent(
       visitor: visitor,
       eventType: 'ENTRY',
       entryEventId: null,
@@ -433,14 +466,14 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
     ExpectedVisitor visitor,
     String entryEventId,
   ) async {
-    await _enqueueSyntheticEvent(
+    await _enqueueEvent(
       visitor: visitor,
       eventType: 'EXIT',
       entryEventId: entryEventId,
     );
   }
 
-  Future<void> _enqueueSyntheticEvent({
+  Future<void> _enqueueEvent({
     required ExpectedVisitor visitor,
     required String eventType,
     required String? entryEventId,
@@ -448,17 +481,30 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
     final activeSession = session;
     final society = selectedSociety;
     final gate = selectedGate;
+    final deviceId = _activeDeviceId;
     if (activeSession == null || society == null || gate == null) return;
+
+    if (deviceId == null) {
+      setState(() {
+        policyFeedback =
+            'Enroll this device on the Gate tab before recording gate events.';
+      });
+      return;
+    }
 
     final sessionExpired =
         widget.api != null && !previewActive && widget.api!.accessExpired;
+    // Offline admission stays disabled by default in live mode until the server
+    // returns offline_admission_enabled: true. Preview mode writes solely to the
+    // isolated preview SQLite database with QueueEventSource.preview.
     final offlineAllowed =
         previewActive || (gateAuthorization?.offlineAdmissionEnabled ?? false);
 
     try {
-      final db = await _ensureDb();
+      final db = await _ensureDb(preview: previewActive);
       final queued = await db.enqueueGateEvent(
-        deviceId: enrolledDevice?.deviceId ?? widget.deviceId,
+        source: _activeSource,
+        deviceId: deviceId,
         guardUserId: activeSession.userId,
         societyId: society.societyId,
         gateId: gate.gateId,
@@ -479,7 +525,7 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
       if (mounted) {
         setState(() {
           policyFeedback =
-              'Queued $eventType (#${queued.deviceSeq}) locally in SQLite.';
+              'Queued ${queued.source.dbValue} $eventType (#${queued.deviceSeq}) locally in SQLite.';
         });
       }
     } on OfflinePolicyException catch (policyError) {
@@ -607,7 +653,7 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
                       const Padding(
                         padding: EdgeInsets.only(bottom: 12),
                         child: StatusPill(
-                          'Mock preview • Not connected to backend',
+                          'Mock preview • Isolated preview DB (never synced)',
                           tone: StatusTone.warning,
                         ),
                       ),
@@ -670,6 +716,9 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
                           membership: selectedSociety!,
                           gate: selectedGate!,
                           queuedEvents: queuedEvents,
+                          guardUserId: session!.userId,
+                          deviceId: _activeDeviceId,
+                          isPreview: previewActive,
                         )
                       else
                         GuardAccountView(
@@ -684,6 +733,7 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
                             enrolledDevice = null;
                             gateAuthorization = null;
                             deviceStatusMessage = null;
+                            queuedEvents = const [];
                             currentTabIndex = 0;
                             policyFeedback = null;
                           }),
@@ -752,15 +802,22 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
                           'Your societies',
                           [
                             const Text(
-                              'Select your active society shift to load assigned gates and isolated offline records.',
+                              'Select your active society shift to load assigned gates and scoped offline records.',
                             ),
-                            for (final membership in session!.memberships)
+                            for (final membership in session!.memberships) ...[
                               FilledButton(
                                 onPressed: () => previewActive
                                     ? _selectPreviewSociety(membership)
                                     : _runAuthLoad(choice: membership),
                                 child: Text(membership.displaySocietyName),
                               ),
+                              if (membership.hasGrantsContext &&
+                                  !membership.canOperateGate)
+                                const StatusPill(
+                                  'Missing visitor:gate:operate grant',
+                                  tone: StatusTone.warning,
+                                ),
+                            ],
                           ],
                           tag: '${session!.memberships.length} active',
                         ),
