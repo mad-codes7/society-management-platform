@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 
 from app.core.config import settings
-from app.core.dependencies import bearer_scheme
+from app.core.dependencies import TenantContext, bearer_scheme
 from app.core.gate_signing import SigningUnavailable, SnapshotClaims, gate_signer
 from app.core.rbac import effective_grants
 from app.core.security import decode_access_token
@@ -48,7 +48,8 @@ def snapshot_deadline(db: Db, operator: GuardAuthorizationResponse, session_id: 
     membership = db.get(SocietyMembership, assignment.membership_id)
     device = db.get(GuardDevice, operator.device_id)
     session = db.get(AuthSession, session_id)
-    grant_ends = [end for _, end in db.execute(effective_grants(membership.membership_id, GATE_OPERATE))]
+    tenant = TenantContext(operator.user_id, operator.society_id, membership.membership_id)
+    grant_ends = [end for _, end in db.execute(effective_grants(tenant, GATE_OPERATE))]
     if not grant_ends or session.revoked_at or device.revoked_at or assignment.revoked_at:
         raise HTTPException(403, "Gate authorization unavailable.")
     deadlines = [assignment.ends_at, membership.left_at, device.expires_at, session.expires_at]
