@@ -81,6 +81,11 @@ ROLES = [
 # business modules are implemented.
 PERMISSIONS = [
     {
+        "code": "notification:read",
+        "description": "Read and acknowledge only the caller's own society inbox.",
+        "module": "notifications",
+    },
+    {
         "code": "society:read",
         "description": "View society information.",
         "module": "society",
@@ -197,7 +202,8 @@ def seed_role_permissions(
     for role_name, permission_codes in ROLE_PERMISSIONS.items():
         role = roles[role_name]
 
-        for permission_code in permission_codes:
+        # Every seeded member role can access its own inbox.
+        for permission_code in [*permission_codes, "notification:read"]:
             permission = permissions[permission_code]
 
             existing = db.scalar(
