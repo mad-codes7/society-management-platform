@@ -115,6 +115,31 @@ PERMISSIONS = [
         "description": "View audit records for the permitted society.",
         "module": "audit",
     },
+    {
+        "code": "security:gate:read",
+        "description": "List and view gates in the authorized society.",
+        "module": "security",
+    },
+    {
+        "code": "security:gate:manage",
+        "description": "Create, rename, activate and deactivate society gates.",
+        "module": "security",
+    },
+    {
+        "code": "security:guard:assign",
+        "description": "List, create and revoke guard gate assignments.",
+        "module": "security",
+    },
+    {
+        "code": "security:device:manage",
+        "description": "Issue pairing keys, list devices and revoke devices for a guard assignment.",
+        "module": "security",
+    },
+    {
+        "code": "visitor:gate:operate",
+        "description": "Operate a gate with an effective assignment and enrolled device.",
+        "module": "security",
+    },
 ]
 
 
@@ -131,12 +156,16 @@ ROLE_PERMISSIONS = {
         "society:read", "society:manage", "property:read", "property:manage",
         "resident:read", "resident:manage",
         "audit:read",
+        "security:gate:read", "security:gate:manage", "security:guard:assign", "security:device:manage",
     ],
     "Chairman/Secretary": ["society:read", "property:read", "resident:read", "audit:read"],
     "Treasurer/Accountant": ["society:read"],
     "Facility Manager": ["society:read", "property:read", "property:manage"],
-    "Security Supervisor": ["society:read", "property:read"],
-    "Security Guard": ["society:read"],
+    "Security Supervisor": [
+        "society:read", "property:read",
+        "security:gate:read", "security:gate:manage", "security:guard:assign", "security:device:manage",
+    ],
+    "Security Guard": ["society:read", "visitor:gate:operate"],
     "Owner/Resident": ["society:read", "property:read", "resident:read"],
     "Tenant": ["society:read", "property:read", "resident:read"],
     "Family Member": ["society:read", "resident:read"],
