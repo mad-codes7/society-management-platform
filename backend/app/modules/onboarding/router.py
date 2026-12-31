@@ -231,9 +231,10 @@ def download_document_content(
     request_id: UUID,
     document_id: UUID,
     db: Db,
+    user: CurrentUser,
     token: str = Query(..., min_length=1),
 ):
     file_path, media_type, file_name = onboarding_service.resolve_document_content(
-        db, request_id, document_id, token
+        db, user, request_id, document_id, token
     )
     return FileResponse(path=file_path, media_type=media_type, filename=file_name)

@@ -162,6 +162,7 @@ class ReviewStartRequest(BaseModel):
 class ApproveRequest(BaseModel):
     submission_version: int = Field(ge=1)
     remarks: str | None = Field(default=None, max_length=1000)
+    reconcile_identity: bool = False
 
 
 class RejectRequest(BaseModel):

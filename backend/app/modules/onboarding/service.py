@@ -36,6 +36,8 @@ from app.models.property import Building, Unit
 from app.models.rbac import Role, UserRole
 from app.models.user import SocietyMembership, User
 from app.modules.audit.service import audit_service
+from app.modules.occupancy.schemas import OccupancyCheckIn
+from app.modules.occupancy.service import occupancy_service
 from app.modules.onboarding.repository import OnboardingRepository
 from app.modules.onboarding.schemas import (
     ApprovalDraftCreate,
@@ -61,6 +63,11 @@ from app.modules.onboarding.schemas import (
 )
 
 ALLOWED_MEDIA_TYPES = {"application/pdf", "image/jpeg", "image/png"}
+MAGIC_SIGNATURES: dict[str, tuple[bytes, ...]] = {
+    "application/pdf": (b"%PDF-",),
+    "image/jpeg": (b"\xff\xd8\xff",),
+    "image/png": (b"\x89PNG\r\n\x1a\n",),
+}
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
 SELECTION_TTL_MINUTES = 60
 DOWNLOAD_URL_TTL_MINUTES = 5
@@ -139,6 +146,38 @@ class OnboardingService:
             )
         )
 
+    def _commit_with_idempotency(
+        self,
+        db: Session,
+        *,
+        actor_user_id: UUID,
+        operation: str,
+        target_id: str,
+        idempotency_key: str | None,
+        payload_hash: str,
+        resp: ApprovalResponse,
+    ) -> ApprovalResponse:
+        try:
+            db.commit()
+            return resp
+        except IntegrityError as exc:
+            db.rollback()
+            if idempotency_key:
+                cached = self._check_idempotency(
+                    db,
+                    actor_user_id=actor_user_id,
+                    operation=operation,
+                    target_id=target_id,
+                    idempotency_key=idempotency_key,
+                    payload_hash=payload_hash,
+                )
+                if cached is not None:
+                    return ApprovalResponse.model_validate(cached)
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Concurrent state conflict while processing request.",
+            ) from exc
+
     def _record_history(
         self,
         db: Session,
@@ -175,6 +214,11 @@ class OnboardingService:
         *permission_codes: str,
         forbid_self: bool = True,
     ) -> TenantContext:
+        if req.status == "DRAFT":
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Approval request not found.",
+            )
         if forbid_self and req.requester_user_id == user.user_id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -190,6 +234,11 @@ class OnboardingService:
         """Return True if caller is the applicant, False if authorized reviewer."""
         if req.requester_user_id == user.user_id:
             return True
+        if req.status == "DRAFT":
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Approval request not found.",
+            )
         try:
             tenant = resolve_tenant_context(db, user, req.society_id)
             check_tenant_permission(db, tenant, *reviewer_permissions)
@@ -241,6 +290,74 @@ class OnboardingService:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Unit does not match the invitation.")
         return selection, unit
 
+    def _validate_unit_reference(self, db: Session, req: ApprovalRequest) -> None:
+        rel = req.relationship_data or {}
+        if req.request_type == "TENANT":
+            ref = (rel.get("owner_reference") or "").strip()
+            owner_match = db.scalar(
+                select(Ownership)
+                .join(Person, Person.person_id == Ownership.person_id)
+                .where(
+                    Ownership.society_id == req.society_id,
+                    Ownership.unit_id == req.unit_id,
+                    Ownership.status == "ACTIVE",
+                    (Person.email == ref.lower())
+                    | (Person.mobile == ref)
+                    | (Person.full_name.ilike(ref)),
+                )
+            )
+            if owner_match is None:
+                try:
+                    ref_uuid = UUID(ref)
+                    owner_match = db.scalar(
+                        select(Ownership).where(
+                            Ownership.society_id == req.society_id,
+                            Ownership.unit_id == req.unit_id,
+                            Ownership.person_id == ref_uuid,
+                            Ownership.status == "ACTIVE",
+                        )
+                    )
+                except ValueError:
+                    pass
+            if owner_match is None:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Referenced owner does not hold an active ownership for the selected unit.",
+                )
+
+        elif req.request_type == "OCCUPANT":
+            ref = (rel.get("host_reference") or "").strip()
+            host_match = db.scalar(
+                select(Resident)
+                .join(Person, Person.person_id == Resident.person_id)
+                .where(
+                    Resident.society_id == req.society_id,
+                    Resident.unit_id == req.unit_id,
+                    Resident.status == "ACTIVE",
+                    (Person.email == ref.lower())
+                    | (Person.mobile == ref)
+                    | (Person.full_name.ilike(ref)),
+                )
+            )
+            if host_match is None:
+                try:
+                    ref_uuid = UUID(ref)
+                    host_match = db.scalar(
+                        select(Resident).where(
+                            Resident.society_id == req.society_id,
+                            Resident.unit_id == req.unit_id,
+                            Resident.person_id == ref_uuid,
+                            Resident.status == "ACTIVE",
+                        )
+                    )
+                except ValueError:
+                    pass
+            if host_match is None:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Referenced host is not an active resident of the selected unit.",
+                )
+
     def _validate_ready_for_submission(self, db: Session, req: ApprovalRequest) -> None:
         profile = req.profile_data or {}
         if not (profile.get("first_name") and profile.get("last_name") and profile.get("mobile")):
@@ -287,6 +404,7 @@ class OnboardingService:
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="At least one supporting document must be uploaded before submission.",
             )
+        self._validate_unit_reference(db, req)
 
     def _detect_identity_match(self, db: Session, user: User, profile: dict[str, Any]) -> bool:
         mobile = (profile.get("mobile") or "").strip()
@@ -420,12 +538,13 @@ class OnboardingService:
         data: ApprovalDraftCreate,
         idempotency_key: str | None = None,
     ) -> ApprovalResponse:
+        target_id = f"{data.society_id}:{data.unit_id}:{data.request_type}"
         payload_hash = self._payload_hash(data.model_dump(mode="json"))
         cached = self._check_idempotency(
             db,
             actor_user_id=user.user_id,
             operation="CREATE_DRAFT",
-            target_id=f"{data.society_id}:{data.unit_id}:{data.request_type}",
+            target_id=target_id,
             idempotency_key=idempotency_key,
             payload_hash=payload_hash,
         )
@@ -510,14 +629,21 @@ class OnboardingService:
             db,
             actor_user_id=user.user_id,
             operation="CREATE_DRAFT",
-            target_id=f"{data.society_id}:{data.unit_id}:{data.request_type}",
+            target_id=target_id,
             idempotency_key=idempotency_key,
             payload_hash=payload_hash,
             status_code=201,
             response_body=resp.model_dump(mode="json"),
         )
-        db.commit()
-        return resp
+        return self._commit_with_idempotency(
+            db,
+            actor_user_id=user.user_id,
+            operation="CREATE_DRAFT",
+            target_id=target_id,
+            idempotency_key=idempotency_key,
+            payload_hash=payload_hash,
+            resp=resp,
+        )
 
     def list_my_requests(
         self, db: Session, user: User, status_filter: str | None, limit: int, offset: int
@@ -655,8 +781,15 @@ class OnboardingService:
             status_code=200,
             response_body=resp.model_dump(mode="json"),
         )
-        db.commit()
-        return resp
+        return self._commit_with_idempotency(
+            db,
+            actor_user_id=user.user_id,
+            operation="SUBMIT",
+            target_id=str(request_id),
+            idempotency_key=idempotency_key,
+            payload_hash=payload_hash,
+            resp=resp,
+        )
 
     def resubmit_request(
         self, db: Session, user: User, request_id: UUID, idempotency_key: str | None = None
@@ -683,6 +816,38 @@ class OnboardingService:
             )
 
         self._validate_ready_for_submission(db, req)
+
+        prev_snapshot = req.submitted_snapshot or {}
+        profile_changed = prev_snapshot.get("profile_data") != req.profile_data
+        rel_changed = (
+            prev_snapshot.get("relationship_data") != req.relationship_data
+            or prev_snapshot.get("occupancy_requested") != req.occupancy_requested
+            or prev_snapshot.get("move_in_date")
+            != (req.move_in_date.isoformat() if req.move_in_date else None)
+        )
+
+        invalidated_types: set[str] = set()
+        if profile_changed:
+            invalidated_types.update({"IDENTITY_PROOF", "SUPPORTING_DOCUMENT"})
+        if rel_changed:
+            invalidated_types.update(
+                {
+                    "OWNERSHIP_PROOF",
+                    "RENTAL_AGREEMENT",
+                    "OCCUPANCY_AUTHORIZATION",
+                    "RELATIONSHIP_PROOF",
+                    "SUPPORTING_DOCUMENT",
+                }
+            )
+
+        if invalidated_types:
+            docs = self.repo.list_documents(db, req.society_id, req.request_id)
+            for doc in docs:
+                if doc.document_type in invalidated_types and doc.verification_status == "VERIFIED":
+                    doc.verification_status = "PENDING"
+                    doc.verified_by_user_id = None
+                    doc.verified_at = None
+                    doc.verification_remarks = "Invalidated due to application changes on resubmission."
 
         prev_status = req.status
         req.submission_version += 1
@@ -729,8 +894,15 @@ class OnboardingService:
             status_code=200,
             response_body=resp.model_dump(mode="json"),
         )
-        db.commit()
-        return resp
+        return self._commit_with_idempotency(
+            db,
+            actor_user_id=user.user_id,
+            operation="RESUBMIT",
+            target_id=str(request_id),
+            idempotency_key=idempotency_key,
+            payload_hash=payload_hash,
+            resp=resp,
+        )
 
     def get_history(self, db: Session, user: User, request_id: UUID) -> list[ApprovalHistoryItem]:
         req = self.repo.get_request(db, request_id)
@@ -762,6 +934,8 @@ class OnboardingService:
         limit: int,
         offset: int,
     ) -> PaginatedApprovalQueue:
+        if status_filter == "DRAFT":
+            return PaginatedApprovalQueue(items=[], total=0, limit=limit, offset=offset)
         rows, total = self.repo.list_society_queue(
             db,
             society_id=tenant.society_id,
@@ -772,6 +946,8 @@ class OnboardingService:
         )
         items = []
         for req, unit_number in rows:
+            if req.status == "DRAFT":
+                continue
             profile = req.profile_data or {}
             name = f"{profile.get('first_name', '')} {profile.get('last_name', '')}".strip() or "Applicant"
             items.append(
@@ -853,8 +1029,15 @@ class OnboardingService:
             status_code=200,
             response_body=resp.model_dump(mode="json"),
         )
-        db.commit()
-        return resp
+        return self._commit_with_idempotency(
+            db,
+            actor_user_id=user.user_id,
+            operation="START_REVIEW",
+            target_id=str(request_id),
+            idempotency_key=idempotency_key,
+            payload_hash=payload_hash,
+            resp=resp,
+        )
 
     def request_clarification(
         self,
@@ -927,8 +1110,15 @@ class OnboardingService:
             status_code=200,
             response_body=resp.model_dump(mode="json"),
         )
-        db.commit()
-        return resp
+        return self._commit_with_idempotency(
+            db,
+            actor_user_id=user.user_id,
+            operation="CLARIFICATION",
+            target_id=str(request_id),
+            idempotency_key=idempotency_key,
+            payload_hash=payload_hash,
+            resp=resp,
+        )
 
     def reject_request(
         self,
@@ -999,8 +1189,15 @@ class OnboardingService:
             status_code=200,
             response_body=resp.model_dump(mode="json"),
         )
-        db.commit()
-        return resp
+        return self._commit_with_idempotency(
+            db,
+            actor_user_id=user.user_id,
+            operation="REJECT",
+            target_id=str(request_id),
+            idempotency_key=idempotency_key,
+            payload_hash=payload_hash,
+            resp=resp,
+        )
 
     def approve_request(
         self,
@@ -1045,226 +1242,257 @@ class OnboardingService:
                 detail="All required supporting documents must be VERIFIED before approval.",
             )
 
-        # 2. Resolve requester user & person (no duplicates)
-        applicant = db.scalar(select(User).where(User.user_id == req.requester_user_id))
-        if applicant is None or not applicant.is_active:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Applicant account is not active.")
-        person = db.scalar(select(Person).where(Person.person_id == applicant.person_id))
-        if person is None:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Applicant person record missing.")
-
-        profile = req.profile_data or {}
-        if profile.get("first_name") and profile.get("last_name"):
-            person.full_name = f"{profile['first_name']} {profile['last_name']}".strip()
-        if profile.get("mobile"):
-            person.mobile = profile["mobile"]
-        if profile.get("gender"):
-            person.gender = profile["gender"]
-        if profile.get("dob"):
-            person.date_of_birth = date.fromisoformat(str(profile["dob"]))
-
-        # 3. Establish relationship (Ownership / Lease) & Resident linkage
-        rel = req.relationship_data or {}
-        if req.request_type == "OWNER":
-            existing_ownership = db.scalar(
-                select(Ownership).where(
-                    Ownership.society_id == req.society_id,
-                    Ownership.unit_id == req.unit_id,
-                    Ownership.person_id == person.person_id,
-                    Ownership.status == "ACTIVE",
-                )
-            )
-            if existing_ownership is None:
-                db.add(
-                    Ownership(
-                        society_id=req.society_id,
-                        unit_id=req.unit_id,
-                        person_id=person.person_id,
-                        ownership_type="PRIMARY",
-                        share_percentage=Decimal(str(rel["share_percentage"])),
-                        start_date=date.fromisoformat(str(rel["start_date"])),
-                        status="ACTIVE",
-                    )
-                )
-        elif req.request_type == "TENANT":
-            existing_lease = db.scalar(
-                select(Lease).where(
-                    Lease.society_id == req.society_id,
-                    Lease.unit_id == req.unit_id,
-                    Lease.tenant_person_id == person.person_id,
-                    Lease.status == "ACTIVE",
-                )
-            )
-            if existing_lease is None:
-                db.add(
-                    Lease(
-                        society_id=req.society_id,
-                        unit_id=req.unit_id,
-                        tenant_person_id=person.person_id,
-                        lease_start=date.fromisoformat(str(rel["lease_start"])),
-                        lease_end=(
-                            date.fromisoformat(str(rel["lease_end"])) if rel.get("lease_end") else None
-                        ),
-                        status="ACTIVE",
-                    )
-                )
-
-        resident = db.scalar(
-            select(Resident).where(
-                Resident.society_id == req.society_id,
-                Resident.unit_id == req.unit_id,
-                Resident.person_id == person.person_id,
-                Resident.status == "ACTIVE",
-            )
-        )
-        if resident is None:
-            resident = Resident(
-                society_id=req.society_id,
-                unit_id=req.unit_id,
-                person_id=person.person_id,
-                resident_type=req.request_type,
-                is_primary=(req.request_type in ("OWNER", "TENANT")),
-                status="ACTIVE",
-            )
-            db.add(resident)
-            db.flush()
-
-        for fm in req.family_members_data or []:
-            db.add(
-                FamilyMember(
-                    society_id=req.society_id,
-                    resident_id=resident.resident_id,
-                    relationship=fm["relationship"],
-                    emergency_contact=bool(fm.get("emergency_contact", False)),
-                    app_access_enabled=False,
-                    status="ACTIVE",
-                )
-            )
-        for ec in req.emergency_contacts_data or []:
-            db.add(
-                EmergencyContact(
-                    society_id=req.society_id,
-                    resident_id=resident.resident_id,
-                    name=ec.get("name"),
-                    relationship=ec.get("relationship"),
-                    mobile=ec.get("mobile"),
-                    priority=ec.get("priority"),
-                )
-            )
-
-        if req.occupancy_requested and req.move_in_date is not None:
-            existing_occ = db.scalar(
-                select(OccupancyHistory).where(
-                    OccupancyHistory.society_id == req.society_id,
-                    OccupancyHistory.unit_id == req.unit_id,
-                    OccupancyHistory.person_id == person.person_id,
-                    OccupancyHistory.status == "ACTIVE",
-                )
-            )
-            if existing_occ is None:
-                db.add(
-                    OccupancyHistory(
-                        society_id=req.society_id,
-                        unit_id=req.unit_id,
-                        person_id=person.person_id,
-                        occupancy_type=req.request_type,
-                        move_in_date=req.move_in_date,
-                        status="ACTIVE",
-                    )
-                )
-
-        # 4. Create or activate SocietyMembership & assign ONLY the intended role
-        membership = db.scalar(
-            select(SocietyMembership).where(
-                SocietyMembership.user_id == applicant.user_id,
-                SocietyMembership.society_id == req.society_id,
-            )
-        )
-        if membership is not None and membership.status == "SUSPENDED":
+        if req.identity_match_flagged and not data.reconcile_identity:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="Suspended membership requires separate review before reactivation.",
+                detail="Flagged identity match requires explicit reconciliation before approval.",
             )
-        if membership is None:
-            membership = SocietyMembership(
-                user_id=applicant.user_id,
-                society_id=req.society_id,
-                status="ACTIVE",
-            )
-            db.add(membership)
-            db.flush()
-        elif membership.status != "ACTIVE":
-            membership.status = "ACTIVE"
-            membership.left_at = None
+        self._validate_unit_reference(db, req)
 
-        role_code = ROLE_CODE_BY_REQUEST_TYPE[req.request_type]
-        role = db.scalar(select(Role).where(Role.code == role_code, Role.is_active.is_(True)))
-        if role is None:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Configured role '{role_code}' is missing.",
-            )
-        existing_user_role = db.scalar(
-            select(UserRole).where(
-                UserRole.membership_id == membership.membership_id,
-                UserRole.role_id == role.role_id,
-                UserRole.status == "ACTIVE",
-            )
-        )
-        if existing_user_role is None:
-            db.add(
-                UserRole(
-                    membership_id=membership.membership_id,
-                    role_id=role.role_id,
-                    status="ACTIVE",
+        try:
+            # 2. Resolve requester user & person (no duplicates)
+            applicant = db.scalar(select(User).where(User.user_id == req.requester_user_id))
+            if applicant is None or not applicant.is_active:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Applicant account is not active.")
+            person = db.scalar(select(Person).where(Person.person_id == applicant.person_id))
+            if person is None:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Applicant person record missing.")
+
+            profile = req.profile_data or {}
+            if profile.get("first_name") and profile.get("last_name"):
+                person.full_name = f"{profile['first_name']} {profile['last_name']}".strip()
+            if profile.get("mobile"):
+                person.mobile = profile["mobile"]
+            if profile.get("gender"):
+                person.gender = profile["gender"]
+            if profile.get("dob"):
+                person.date_of_birth = date.fromisoformat(str(profile["dob"]))
+
+            # 3. Establish relationship (Ownership / Lease) & Resident linkage
+            rel = req.relationship_data or {}
+            if req.request_type == "OWNER":
+                existing_ownership = db.scalar(
+                    select(Ownership).where(
+                        Ownership.society_id == req.society_id,
+                        Ownership.unit_id == req.unit_id,
+                        Ownership.person_id == person.person_id,
+                        Ownership.status == "ACTIVE",
+                    )
+                )
+                if existing_ownership is None:
+                    db.add(
+                        Ownership(
+                            society_id=req.society_id,
+                            unit_id=req.unit_id,
+                            person_id=person.person_id,
+                            ownership_type="PRIMARY",
+                            share_percentage=Decimal(str(rel["share_percentage"])),
+                            start_date=date.fromisoformat(str(rel["start_date"])),
+                            status="ACTIVE",
+                        )
+                    )
+            elif req.request_type == "TENANT":
+                existing_lease = db.scalar(
+                    select(Lease).where(
+                        Lease.society_id == req.society_id,
+                        Lease.unit_id == req.unit_id,
+                        Lease.tenant_person_id == person.person_id,
+                        Lease.status == "ACTIVE",
+                    )
+                )
+                if existing_lease is None:
+                    db.add(
+                        Lease(
+                            society_id=req.society_id,
+                            unit_id=req.unit_id,
+                            tenant_person_id=person.person_id,
+                            lease_start=date.fromisoformat(str(rel["lease_start"])),
+                            lease_end=(
+                                date.fromisoformat(str(rel["lease_end"])) if rel.get("lease_end") else None
+                            ),
+                            status="ACTIVE",
+                        )
+                    )
+
+            should_create_resident = req.request_type != "OWNER" or req.occupancy_requested
+            if should_create_resident:
+                resident = db.scalar(
+                    select(Resident).where(
+                        Resident.society_id == req.society_id,
+                        Resident.unit_id == req.unit_id,
+                        Resident.person_id == person.person_id,
+                        Resident.status == "ACTIVE",
+                    )
+                )
+                if resident is None:
+                    resident = Resident(
+                        society_id=req.society_id,
+                        unit_id=req.unit_id,
+                        person_id=person.person_id,
+                        resident_type=req.request_type,
+                        is_primary=(req.request_type in ("OWNER", "TENANT")),
+                        status="ACTIVE",
+                    )
+                    db.add(resident)
+                    db.flush()
+
+                for fm in req.family_members_data or []:
+                    db.add(
+                        FamilyMember(
+                            society_id=req.society_id,
+                            resident_id=resident.resident_id,
+                            relationship=fm["relationship"],
+                            emergency_contact=bool(fm.get("emergency_contact", False)),
+                            app_access_enabled=False,
+                            status="ACTIVE",
+                        )
+                    )
+                for ec in req.emergency_contacts_data or []:
+                    db.add(
+                        EmergencyContact(
+                            society_id=req.society_id,
+                            resident_id=resident.resident_id,
+                            name=ec.get("name"),
+                            relationship=ec.get("relationship"),
+                            mobile=ec.get("mobile"),
+                            priority=ec.get("priority"),
+                        )
+                    )
+
+            if req.occupancy_requested and req.move_in_date is not None:
+                existing_occ = db.scalar(
+                    select(OccupancyHistory).where(
+                        OccupancyHistory.society_id == req.society_id,
+                        OccupancyHistory.unit_id == req.unit_id,
+                        OccupancyHistory.person_id == person.person_id,
+                        OccupancyHistory.status == "ACTIVE",
+                    )
+                )
+                if existing_occ is None:
+                    occupancy_service.check_in(
+                        db,
+                        req.society_id,
+                        OccupancyCheckIn(
+                            unit_id=req.unit_id,
+                            person_id=person.person_id,
+                            occupancy_type=req.request_type,
+                            move_in_date=req.move_in_date,
+                        ),
+                        actor_user_id=user.user_id,
+                        commit=False,
+                    )
+
+            # 4. Create or activate SocietyMembership & assign ONLY the intended role
+            membership = db.scalar(
+                select(SocietyMembership).where(
+                    SocietyMembership.user_id == applicant.user_id,
+                    SocietyMembership.society_id == req.society_id,
                 )
             )
+            if membership is not None and membership.status == "SUSPENDED":
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Suspended membership requires separate review before reactivation.",
+                )
+            if membership is None:
+                membership = SocietyMembership(
+                    user_id=applicant.user_id,
+                    society_id=req.society_id,
+                    status="ACTIVE",
+                )
+                db.add(membership)
+                db.flush()
+            elif membership.status != "ACTIVE":
+                membership.status = "ACTIVE"
+                membership.left_at = None
+                prior_roles = db.scalars(
+                    select(UserRole).where(
+                        UserRole.membership_id == membership.membership_id,
+                        UserRole.status == "ACTIVE",
+                    )
+                ).all()
+                for prior_role in prior_roles:
+                    prior_role.status = "REVOKED"
+                db.flush()
 
-        # 5. Finalize ApprovalRequest, History, and Audit
-        prev_status = req.status
-        req.status = "APPROVED"
-        req.reviewer_user_id = user.user_id
-        req.review_remarks = data.remarks.strip() if data.remarks else None
-        req.reviewed_at = datetime.now(UTC)
-        req.resolved_person_id = person.person_id
+            role_code = ROLE_CODE_BY_REQUEST_TYPE[req.request_type]
+            role = db.scalar(select(Role).where(Role.code == role_code, Role.is_active.is_(True)))
+            if role is None:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=f"Configured role '{role_code}' is missing.",
+                )
+            existing_user_role = db.scalar(
+                select(UserRole).where(
+                    UserRole.membership_id == membership.membership_id,
+                    UserRole.role_id == role.role_id,
+                    UserRole.status == "ACTIVE",
+                )
+            )
+            if existing_user_role is None:
+                db.add(
+                    UserRole(
+                        membership_id=membership.membership_id,
+                        role_id=role.role_id,
+                        status="ACTIVE",
+                    )
+                )
 
-        self._record_history(
-            db,
-            req=req,
-            actor_user_id=user.user_id,
-            action="APPROVED",
-            from_status=prev_status,
-            to_status="APPROVED",
-            reason=req.review_remarks,
-            metadata={"role_code": role_code, "membership_id": str(membership.membership_id)},
-        )
-        audit_service.record(
-            db,
-            action="APPROVAL_APPROVED_AND_ACTIVATED",
-            entity_type="approval_request",
-            entity_id=req.request_id,
-            actor_user_id=user.user_id,
-            society_id=req.society_id,
-            before_data={"status": prev_status},
-            after_data={
-                "status": "APPROVED",
-                "membership_id": str(membership.membership_id),
-                "role_code": role_code,
-            },
-        )
-        resp = self._to_response(req, is_applicant=False)
-        self._save_idempotency(
-            db,
-            actor_user_id=user.user_id,
-            operation="APPROVE",
-            target_id=str(request_id),
-            idempotency_key=idempotency_key,
-            payload_hash=payload_hash,
-            status_code=200,
-            response_body=resp.model_dump(mode="json"),
-        )
-        db.commit()
-        return resp
+            # 5. Finalize ApprovalRequest, History, and Audit
+            prev_status = req.status
+            req.status = "APPROVED"
+            req.reviewer_user_id = user.user_id
+            req.review_remarks = data.remarks.strip() if data.remarks else None
+            req.reviewed_at = datetime.now(UTC)
+            req.resolved_person_id = person.person_id
+
+            self._record_history(
+                db,
+                req=req,
+                actor_user_id=user.user_id,
+                action="APPROVED",
+                from_status=prev_status,
+                to_status="APPROVED",
+                reason=req.review_remarks,
+                metadata={"role_code": role_code, "membership_id": str(membership.membership_id)},
+            )
+            audit_service.record(
+                db,
+                action="APPROVAL_APPROVED_AND_ACTIVATED",
+                entity_type="approval_request",
+                entity_id=req.request_id,
+                actor_user_id=user.user_id,
+                society_id=req.society_id,
+                before_data={"status": prev_status},
+                after_data={
+                    "status": "APPROVED",
+                    "membership_id": str(membership.membership_id),
+                    "role_code": role_code,
+                },
+            )
+            resp = self._to_response(req, is_applicant=False)
+            self._save_idempotency(
+                db,
+                actor_user_id=user.user_id,
+                operation="APPROVE",
+                target_id=str(request_id),
+                idempotency_key=idempotency_key,
+                payload_hash=payload_hash,
+                status_code=200,
+                response_body=resp.model_dump(mode="json"),
+            )
+            return self._commit_with_idempotency(
+                db,
+                actor_user_id=user.user_id,
+                operation="APPROVE",
+                target_id=str(request_id),
+                idempotency_key=idempotency_key,
+                payload_hash=payload_hash,
+                resp=resp,
+            )
+        except Exception:
+            db.rollback()
+            raise
 
     # ------------------------------------------------------------------
     # Documents: Upload, List, Signed Download, Verify
@@ -1300,6 +1528,12 @@ class OnboardingService:
             raise HTTPException(
                 status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
                 detail="File exceeds maximum allowed size of 5 MB.",
+            )
+        valid_sigs = MAGIC_SIGNATURES.get(file.content_type, ())
+        if not any(content.startswith(sig) for sig in valid_sigs):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="File content does not match the declared media type.",
             )
 
         version = 1
@@ -1447,7 +1681,7 @@ class OnboardingService:
         return DocumentResponse.model_validate(doc)
 
     def resolve_document_content(
-        self, db: Session, request_id: UUID, document_id: UUID, token: str
+        self, db: Session, user: User, request_id: UUID, document_id: UUID, token: str
     ) -> tuple[Path, str, str]:
         try:
             payload = jwt.decode(
@@ -1466,6 +1700,7 @@ class OnboardingService:
             payload.get("token_type") != "document_download"
             or payload.get("req_id") != str(request_id)
             or payload.get("doc_id") != str(document_id)
+            or payload.get("sub") != str(user.user_id)
         ):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -1475,6 +1710,8 @@ class OnboardingService:
         req = self.repo.get_request(db, request_id)
         if req is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+        self._authorize_read_access(db, user, req, "approval:read", "approval:document:read")
+
         doc = self.repo.get_document(db, req.society_id, req.request_id, document_id)
         if doc is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
