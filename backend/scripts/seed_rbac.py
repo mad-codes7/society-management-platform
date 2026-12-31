@@ -140,6 +140,31 @@ PERMISSIONS = [
         "description": "Operate a gate with an effective assignment and enrolled device.",
         "module": "security",
     },
+    {
+        "code": "approval:read",
+        "description": "View society onboarding approval queue, details and history.",
+        "module": "approvals",
+    },
+    {
+        "code": "approval:review",
+        "description": "Start review and request corrections on onboarding applications.",
+        "module": "approvals",
+    },
+    {
+        "code": "approval:decide",
+        "description": "Approve or reject onboarding applications.",
+        "module": "approvals",
+    },
+    {
+        "code": "approval:document:read",
+        "description": "View and download onboarding supporting documents.",
+        "module": "approvals",
+    },
+    {
+        "code": "approval:document:verify",
+        "description": "Verify or reject onboarding supporting documents.",
+        "module": "approvals",
+    },
 ]
 
 
@@ -157,6 +182,8 @@ ROLE_PERMISSIONS = {
         "resident:read", "resident:manage",
         "audit:read",
         "security:gate:read", "security:gate:manage", "security:guard:assign", "security:device:manage",
+        "approval:read", "approval:review", "approval:decide",
+        "approval:document:read", "approval:document:verify",
     ],
     "Chairman/Secretary": ["society:read", "property:read", "resident:read", "audit:read"],
     "Treasurer/Accountant": ["society:read"],
