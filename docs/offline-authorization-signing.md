@@ -1,6 +1,6 @@
 # OM-08 gate signing and offline policy
 
-This branch depends on [PR #20](https://github.com/mad-codes7/society-management-platform/pull/20) at `024090b` for guard authorization, assignment and device storage. The migration head stays `3d7ab42e91c6`. Apply the [gate setup and permission seed](guard-gate-device-authorization.md) first. The [OM-06 design](https://github.com/mad-codes7/society-management-platform/pull/19) describes the later visitor workflow.
+Guard authorization, assignments and device storage from [PR #20](https://github.com/mad-codes7/society-management-platform/pull/20) are available on the integration branch. OM-08 adds no database migration. Apply the current integration migrations and follow the [gate setup and permission seed](guard-gate-device-authorization.md). The [OM-06 design](visitor-offline-sync-design.md) describes the later visitor workflow.
 
 **Offline admission is disabled.** A signed snapshot authenticates the current assignment and disabled policy. This release has no switch that can authorize offline entry. The proposed 30-minute maximum window and 24-hour upload cutoff require stakeholder approval. The cutoff is signed policy metadata for a future uploader.
 
