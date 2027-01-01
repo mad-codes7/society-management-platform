@@ -83,6 +83,38 @@ unit, and paired vehicles whose resident is inactive. Keep the report restricted
 to authorized reviewers. Include society, unit and record IDs, the discrepancy,
 and relevant dates. Exclude names and contact details.
 
+### Generate the report
+
+Run the CLI from `backend` with the backend virtual environment active. Set
+`OCCUPANCY_REPORT_DATABASE_URL` in the process environment using the approved
+reviewer credential. The role needs read access to `societies`, `units`,
+`residents`, `occupancy_history`, and `vehicles` in the `public` schema.
+Use database grants or row policies to enforce the reviewer's authorized
+scope. The CLI's required society filter narrows the report.
+
+```bash
+python -m scripts.report_occupancy_discrepancies --society-id <society-uuid>
+python -m scripts.report_occupancy_discrepancies --society-id <society-uuid> --csv occupancy-review.csv
+```
+
+The console output is tab-separated. CSV export requires a new file and
+refuses to overwrite an existing report. Both use one repeatable-read,
+read-only transaction. A zero-row report includes the header and a zero count.
+Store exported reports where only authorized reviewers can access them.
+
+- Unit mismatch means an active resident on a unit recorded as something other
+  than `OCCUPIED`, or an `OCCUPIED` unit with no active residents. Other
+  configured statuses are allowed on units without active residents.
+- An open period is an occupancy record with status `ACTIVE`, as used by the
+  lifecycle service. The report includes any recorded move-in and move-out
+  dates. It reports each period separately when a person has multiple open
+  periods for one unit.
+- A vehicle match requires the same society, unit, and person, an inactive
+  resident relationship, and no active relationship for that pair. The
+  registration and its association stay intact for review.
+
+### Review and correct cases manually
+
 An authorized society operator and a technical reviewer verify the dates,
 relationships and source evidence before correcting a case. First confirm a
 restorable backup and rehearse on a sanitized copy. Use the normal scoped API

@@ -24,6 +24,53 @@ Inadequate tenant or action scope uses `403` or the existing scoped `404`.
 Malformed authentication requests return a generic `422` that omits submitted
 values. Login throttling returns `429` with `Retry-After`.
 
+## Frontend authorization context
+
+`GET /api/v1/auth/me` uses the caller's bearer session and takes no user or
+society selector. A successful response has `Cache-Control: no-store`. Example
+for a synthetic tenant account
+
+```json
+{
+  "user_id": "12000000-0000-4000-8000-000000000001",
+  "email": "tenant@example.com",
+  "person_id": "12000000-0000-4000-8000-000000000002",
+  "is_super_admin": false,
+  "is_active": true,
+  "memberships": [
+    {
+      "membership_id": "12000000-0000-4000-8000-000000000003",
+      "society_id": "12000000-0000-4000-8000-000000000004",
+      "society_name": "Example Society",
+      "status": "ACTIVE",
+      "roles": ["tenant"],
+      "permissions": ["notification:read", "property:read", "resident:read", "society:read"]
+    }
+  ]
+}
+```
+
+IDs are UUID strings. Only `person_id` may be null. Memberships are limited
+to active societies and current active memberships. The added `society_name`
+is a display string. The added `roles` and `permissions` are sorted, distinct
+arrays of effective codes for that membership. An active role with no grants
+still appears. Empty arrays are valid. Both membership and role validity
+include the start and exclude the end. The platform flag is independent of
+these arrays and never generates synthetic memberships or permissions.
+
+Refresh context on sign-in, society switch, session renewal and authorization
+changes. Clear stale selections on denial. Use only the selected society's
+codes for UI guidance. FastAPI checks each protected operation and record.
+
+- Flutter Resident uses the membership's grants for navigation. Household
+  and personal record visibility comes from the scoped APIs.
+- Flutter Guard uses `visitor:gate:operate` once the gate module and its seed
+  land. Fetch the caller's assignments and authorize the enrolled device at
+  the selected gate. This profile grants no offline admission.
+- Next.js uses `is_super_admin` for platform navigation and the selected
+  membership for society controls. Use FastAPI for business data and
+  authorization. The caller profile cannot enumerate other administrators.
+
 ## Session and membership decisions
 
 - Login starts a separate session family per sign-in. Access JWTs have a

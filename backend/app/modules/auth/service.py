@@ -8,6 +8,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.rbac import membership_grants
 from app.core.security import hash_password, normalize_email
 from app.models.person import Person
 from app.models.user import SocietyMembership, User
@@ -286,11 +287,23 @@ class AuthService:
             db,
             user.user_id,
         )
+        grants = membership_grants(db, [item.membership_id for item in memberships])
+        summaries = []
+        for item in memberships:
+            roles, permissions = grants[item.membership_id]
+            summaries.append(MembershipSummary(
+                membership_id=item.membership_id,
+                society_id=item.society_id,
+                society_name=item.society.name,
+                status=item.status,
+                roles=sorted(roles),
+                permissions=sorted(permissions),
+            ))
         return CurrentUserResponse(
             user_id=user.user_id,
             email=user.email,
             person_id=user.person_id,
             is_super_admin=user.is_super_admin,
             is_active=user.is_active,
-            memberships=[MembershipSummary.model_validate(item) for item in memberships],
+            memberships=summaries,
         )

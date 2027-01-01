@@ -1,6 +1,6 @@
 services:
   db:
-    image: postgres:18
+    image: postgres:16
     container_name: society-postgres
     restart: unless-stopped
     environment:
@@ -8,9 +8,9 @@ services:
       POSTGRES_USER: society_admin
       POSTGRES_PASSWORD: society_dev_password
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql
+      - postgres16_data:/var/lib/postgresql/data
 
 volumes:
-  postgres_data:
+  postgres16_data:

@@ -5,7 +5,7 @@ from typing import Optional
 from uuid import UUID
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, contains_eager
 
 from app.core.security import normalize_email
 from app.models.person import Person
@@ -84,6 +84,7 @@ class AuthRepository:
         statement = (
             select(SocietyMembership)
             .join(Society, Society.society_id == SocietyMembership.society_id)
+            .options(contains_eager(SocietyMembership.society))
             .where(
                 SocietyMembership.user_id == user_id,
                 Society.status == "ACTIVE",
