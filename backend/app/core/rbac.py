@@ -49,8 +49,12 @@ def tenant_permission_codes(
     if tenant_context.membership_id is None:
         return set(permission_codes)
 
-    statement = (
-        select(Permission.code)
+    return set(db.scalars(effective_grants(tenant_context, *permission_codes)))
+
+
+def effective_grants(tenant_context: TenantContext, *permission_codes: str):
+    return (
+        select(Permission.code, UserRole.valid_to)
         .join(
             RolePermission,
             RolePermission.permission_id == Permission.permission_id,
@@ -63,7 +67,6 @@ def tenant_permission_codes(
             *_effective_role_filters(),
         )
     )
-    return set(db.scalars(statement))
 
 
 def check_tenant_permission(
