@@ -4,7 +4,7 @@
 
 From `backend/`, run `python -m alembic upgrade head` and `python -m scripts.seed_rbac`. Run `python -m scripts.process_notification_outbox` periodically as a separate job with the backend environment. Each invocation processes up to 50 due in-app items. Schedule frequent runs for timely updates.
 
-OM-10 starts at integration commit `f0af1ae`. Revision `92c4e785b106` follows `0ce6915ab2df`. PR #20 also starts from that revision. Before merging both, Om and Madhur must reconcile the Alembic heads and update the four pinned head assertions in migration, lease and ownership tests. Use a merge revision if both revisions have been applied. Base subsequent onboarding revisions on the resulting single head. PR #23's exact seeded permission expectations must include `notification:read` when combining these branches.
+Alembic merge revision `b52a1e971c04` joins the onboarding head `9c4e2f1a8b7d` and notification revision `92c4e785b106` without changing either migration. Run `python -m alembic current --check-heads` after upgrading. Seeded roles gain `notification:read`, which `/api/v1/auth/me` reports for each effective society membership.
 
 ## API for Flutter Resident, Flutter Guard and Next.js
 
