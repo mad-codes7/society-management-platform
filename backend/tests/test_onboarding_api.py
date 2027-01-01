@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -374,8 +375,9 @@ def test_clarification_resubmit_and_security_controls(
     assert self_rev.status_code == 403
 
 
+@pytest.mark.parametrize("returning_owner", [False, True], ids=["former-admin", "returning-owner"])
 def test_privilege_restoration_prevented_on_membership_reactivation(
-    migrated_client: TestClient, migrated_db_session: Session
+    migrated_client: TestClient, migrated_db_session: Session, returning_owner: bool
 ) -> None:
     env = _bootstrap_society(migrated_db_session, "SOCP")
     admin_headers = _login(migrated_client, env["admin_email"])
@@ -405,6 +407,20 @@ def test_privilege_restoration_prevented_on_membership_reactivation(
             status="ACTIVE",
         )
     )
+    original_role_id = None
+    if returning_owner:
+        owner_role = migrated_db_session.scalar(select(Role).where(Role.code == "owner_resident"))
+        assert owner_role is not None
+        old_owner_grant = UserRole(
+            membership_id=old_membership.membership_id,
+            role_id=owner_role.role_id,
+            status="ACTIVE",
+            valid_from=datetime.now(UTC) - timedelta(days=30),
+            valid_to=datetime.now(UTC) - timedelta(days=1),
+        )
+        migrated_db_session.add(old_owner_grant)
+        migrated_db_session.flush()
+        original_role_id = old_owner_grant.user_role_id
     migrated_db_session.commit()
 
     request_id, doc_id = _create_and_submit_owner_request(
@@ -449,10 +465,19 @@ def test_privilege_restoration_prevented_on_membership_reactivation(
         )
     ).all()
     assert active_roles == ["owner_resident"]
+    if original_role_id is not None:
+        reactivated = migrated_db_session.get(UserRole, original_role_id)
+        assert reactivated is not None and reactivated.status == "ACTIVE"
+        assert reactivated.valid_to is None
+
+    me = migrated_client.get("/api/v1/auth/me", headers=applicant_headers)
+    assert me.status_code == 200
+    assert [membership["roles"] for membership in me.json()["memberships"]] == [["owner_resident"]]
 
 
+@pytest.mark.parametrize("document_type", ["IDENTITY_PROOF", "OWNERSHIP_PROOF"])
 def test_document_reverification_invalidated_after_profile_change(
-    migrated_client: TestClient, migrated_db_session: Session
+    migrated_client: TestClient, migrated_db_session: Session, document_type: str
 ) -> None:
     env = _bootstrap_society(migrated_db_session, "SOCD")
     admin_headers = _login(migrated_client, env["admin_email"])
@@ -467,10 +492,10 @@ def test_document_reverification_invalidated_after_profile_change(
         "SOCD",
         f"idem-{uuid4().hex}",
         mobile="+919800000002",
-        doc_type="IDENTITY_PROOF",
+        doc_type=document_type,
     )
 
-    # Start review and verify the IDENTITY_PROOF document
+    # Start review and verify the sole supporting document.
     assert (
         migrated_client.post(
             f"/api/v1/approvals/{request_id}/review",
@@ -513,7 +538,7 @@ def test_document_reverification_invalidated_after_profile_change(
     resub = migrated_client.post(f"/api/v1/approvals/{request_id}/resubmit", headers=applicant_headers)
     assert resub.status_code == 200 and resub.json()["submission_version"] == 2
 
-    # Re-enter review; previously verified IDENTITY_PROOF must now be PENDING and block approval
+    # The sole document must be reverified before approval can proceed.
     assert (
         migrated_client.post(
             f"/api/v1/approvals/{request_id}/review",
@@ -524,7 +549,9 @@ def test_document_reverification_invalidated_after_profile_change(
     )
     docs = migrated_client.get(f"/api/v1/approvals/{request_id}/documents", headers=admin_headers)
     assert docs.status_code == 200
-    assert docs.json()[0]["verification_status"] == "PENDING"
+    assert [(doc["document_type"], doc["verification_status"]) for doc in docs.json()] == [
+        (document_type, "PENDING")
+    ]
 
     blocked = migrated_client.post(
         f"/api/v1/approvals/{request_id}/approve",

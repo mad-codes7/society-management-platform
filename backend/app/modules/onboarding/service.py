@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 
 import jwt
 from fastapi import HTTPException, UploadFile, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -818,7 +818,13 @@ class OnboardingService:
         self._validate_ready_for_submission(db, req)
 
         prev_snapshot = req.submitted_snapshot or {}
-        profile_changed = prev_snapshot.get("profile_data") != req.profile_data
+        previous_profile = prev_snapshot.get("profile_data") or {}
+        current_profile = req.profile_data or {}
+        profile_changed = previous_profile != current_profile
+        name_changed = any(
+            previous_profile.get(field) != current_profile.get(field)
+            for field in ("first_name", "last_name")
+        )
         rel_changed = (
             prev_snapshot.get("relationship_data") != req.relationship_data
             or prev_snapshot.get("occupancy_requested") != req.occupancy_requested
@@ -829,6 +835,8 @@ class OnboardingService:
         invalidated_types: set[str] = set()
         if profile_changed:
             invalidated_types.update({"IDENTITY_PROOF", "SUPPORTING_DOCUMENT"})
+        if name_changed:
+            invalidated_types.add("OWNERSHIP_PROOF")
         if rel_changed:
             invalidated_types.update(
                 {
@@ -1426,7 +1434,6 @@ class OnboardingService:
                 select(UserRole).where(
                     UserRole.membership_id == membership.membership_id,
                     UserRole.role_id == role.role_id,
-                    UserRole.status == "ACTIVE",
                 )
             )
             if existing_user_role is None:
@@ -1437,6 +1444,11 @@ class OnboardingService:
                         status="ACTIVE",
                     )
                 )
+
+            elif existing_user_role.status != "ACTIVE":
+                existing_user_role.status = "ACTIVE"
+                existing_user_role.valid_from = func.now()
+                existing_user_role.valid_to = None
 
             # 5. Finalize ApprovalRequest, History, and Audit
             prev_status = req.status
