@@ -7,6 +7,13 @@ from app.models.audit import AuditLog
 from app.models.auth_session import AuthSession, LoginRateWindow, RefreshCredential
 from app.models.gate import Gate, GuardAssignment, GuardDevice
 from app.models.history import Lease, OccupancyHistory, Ownership, Vehicle
+from app.models.onboarding import (
+    ApprovalDocument,
+    ApprovalHistory,
+    ApprovalIdempotencyKey,
+    ApprovalRequest,
+    OnboardingSelection,
+)
 
 __all__ = [
     "Society",
@@ -36,4 +43,9 @@ __all__ = [
     "Lease",
     "OccupancyHistory",
     "Vehicle",
+    "OnboardingSelection",
+    "ApprovalRequest",
+    "ApprovalDocument",
+    "ApprovalHistory",
+    "ApprovalIdempotencyKey",
 ]
