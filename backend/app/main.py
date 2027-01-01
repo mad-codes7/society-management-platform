@@ -5,6 +5,7 @@ from app.modules.auth.router import router as auth_router
 from app.modules.gates.router import router as gate_router
 from app.modules.gates.offline import router as offline_router
 from app.modules.leases.router import router as lease_router
+from app.modules.notifications.router import router as notification_router
 from app.modules.occupancy.router import router as occupancy_router
 from app.modules.onboarding.router import approvals_router, onboarding_router
 from app.modules.ownership.router import router as ownership_router
@@ -34,6 +35,7 @@ app.include_router(gate_router)
 app.include_router(offline_router)
 app.include_router(onboarding_router)
 app.include_router(approvals_router)
+app.include_router(notification_router)
 
 
 @app.get("/health")

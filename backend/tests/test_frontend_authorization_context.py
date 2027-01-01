@@ -47,7 +47,7 @@ def test_current_membership_grants_are_scoped_and_revocable(client, db_session, 
         "society_id": str(a.society_id), "membership_id": str(first.membership_id),
         "society_name": a.name, "status": "ACTIVE",
         "roles": ["family_member", "tenant"],
-        "permissions": ["property:read", "resident:read", "society:read"],
+        "permissions": ["notification:read", "property:read", "resident:read", "society:read"],
     }
     assert "resident:manage" in result[str(b.society_id)]["permissions"]
     tenant.status = "INACTIVE"
@@ -55,7 +55,7 @@ def test_current_membership_grants_are_scoped_and_revocable(client, db_session, 
     result = memberships()
     assert list(result) == [str(a.society_id)]
     assert result[str(a.society_id)]["roles"] == ["family_member"]
-    assert "property:read" not in result[str(a.society_id)]["permissions"]
+    assert result[str(a.society_id)]["permissions"] == ["notification:read", "resident:read", "society:read"]
     second.joined_at, second.left_at = past, past + timedelta(hours=1)
     a.status = "INACTIVE"
     assert memberships() == {}

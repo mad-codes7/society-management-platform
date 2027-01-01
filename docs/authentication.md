@@ -44,7 +44,7 @@ for a synthetic tenant account
       "society_name": "Example Society",
       "status": "ACTIVE",
       "roles": ["tenant"],
-      "permissions": ["property:read", "resident:read", "society:read"]
+      "permissions": ["notification:read", "property:read", "resident:read", "society:read"]
     }
   ]
 }
