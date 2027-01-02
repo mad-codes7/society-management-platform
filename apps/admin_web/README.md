@@ -1,6 +1,6 @@
 # Admin portal, SK-01 through SK-03
 
-Use the integration backend with PR #23. The server gets active society_admin memberships, society names and permissions from /auth/me on every operation. Platform actions require is_super_admin. FastAPI remains responsible for business authorization. Administrator creation, membership and grant are separate operations. Save each returned ID. The directory awaits a listing API. Approval review stays disabled until SK-04.
+Use the integration backend with PR #23. The server gets active society_admin memberships, society names and permissions from /auth/me on every operation. Platform actions require is_super_admin. FastAPI remains responsible for business authorization. Administrator creation, membership and grant are separate operations. Save each returned ID. The directory awaits a listing API. See SK04.md for the integrated approval queue and gate operations.
 
 ## Existing Windows demo
 

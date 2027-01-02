@@ -38,17 +38,11 @@ const tips: Partial<Record<Section, string>> = {
   occupancies: "Who lives in each flat and when. Move-out dates are inclusive.",
   audit:
     "Recorded events for this society. Search by exact action, for example building_created.",
-  approvals:
-    "Review the submitted evidence before making a decision. Verify documents in the authorized system first.",
 };
 function available(a: Action, r: Row) {
   if (a === "suspend") return r.status === "ACTIVE";
   if (a === "activate")
     return r.status === "SUSPENDED" || r.status === "INACTIVE";
-  if (a === "review")
-    return ["SUBMITTED", "RESUBMITTED"].includes(String(r.status));
-  if (["approve", "reject", "clarify"].includes(a))
-    return r.status === "UNDER_REVIEW";
   if (
     [
       "deactivate",
@@ -74,7 +68,6 @@ export default function Workspace({
     [busy, setBusy] = useState(true),
     [error, setError] = useState(""),
     [message, setMessage] = useState(""),
-    [pending, setPending] = useState(false),
     [page, setPage] = useState(0),
     [total, setTotal] = useState(0),
     [query, setQuery] = useState(""),
@@ -82,7 +75,7 @@ export default function Workspace({
     [revision, setRevision] = useState(0),
     [edit, setEdit] = useState<Edit>(),
     [details, setDetails] = useState<Row>();
-  const remote = ["societies", "audit", "approvals"].includes(section);
+  const remote = ["societies", "audit"].includes(section);
   const remotePage = remote ? page : 0,
     remoteQuery = remote ? query : "";
   useEffect(() => {
@@ -103,7 +96,6 @@ export default function Workspace({
             d[k] = list.items;
             if (active && k === section) {
               setTotal(list.total);
-              setPending(!!list.pending);
             }
           }
           if (!society && !platform(section))
@@ -128,7 +120,7 @@ export default function Workspace({
                 if (section === "units") await fetchRows("types");
               } else {
                 await fetchRows("units");
-                if (!["residents", "approvals"].includes(section))
+                if (!["residents"].includes(section))
                   await fetchRows("residents");
               }
             }
@@ -296,18 +288,8 @@ export default function Workspace({
           {message}
         </p>
       )}
-      {pending && section === "approvals" ? (
-        <section>
-          <h2>Review queue unavailable</h2>
-          <p>
-            Resident approval endpoints have not been enabled. No requests or
-            decisions are simulated.
-          </p>
-        </section>
-      ) : (
-        <section>
+      <section>
           <div className="bar">
-            {section !== "approvals" && (
               <input
                 aria-label="Search records"
                 type="search"
@@ -324,7 +306,6 @@ export default function Workspace({
                   if (remote) setBusy(true);
                 }}
               />
-            )}
             {!remote && (states.length > 0 || filter) && (
               <select
                 aria-label="Filter status"
@@ -380,22 +361,7 @@ export default function Workspace({
                           <td>
                             <button
                               className="link"
-                              onClick={async () => {
-                                if (section !== "approvals") {
-                                  setDetails(r);
-                                  return;
-                                }
-                                try {
-                                  setDetails(
-                                    await api("reviewFile", {
-                                      society,
-                                      record: r.request_id,
-                                    }),
-                                  );
-                                } catch (e) {
-                                  setError((e as Error).message);
-                                }
-                              }}
+                              onClick={() => setDetails(r)}
                             >
                               Details
                             </button>
@@ -429,7 +395,6 @@ export default function Workspace({
             </>
           )}
         </section>
-      )}
       {details && (
         <dialog
           ref={(d) => {

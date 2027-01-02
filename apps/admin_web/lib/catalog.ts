@@ -4,7 +4,7 @@ export type Data = Record<string, Row[]>;
 export type Identity = {
   email: string;
   platform: boolean;
-  choices: { society_id: string; name: string }[];
+  choices: { society_id: string; permissions?: string[]; name: string }[];
 };
 export const id = z
   .string()
@@ -64,11 +64,6 @@ export const collections = {
     "occupancy_id",
     "occupancies/societies/S",
   ],
-  approvals: [
-    "applicant_name unit_id request_type submission_version status",
-    "request_id",
-    "approvals/societies/S",
-  ],
   audit: [
     "created_at action entity_type actor_user_id",
     "audit_id",
@@ -90,7 +85,6 @@ export const titles: Record<Section | "overview", string> = {
   ownerships: "Ownerships",
   leases: "Leases",
   occupancies: "Occupancies",
-  approvals: "Approvals",
   audit: "Audit history",
 };
 export const platform = (s: string) =>
@@ -355,30 +349,6 @@ export const actions = {
     collections.occupancies[2] + "/I/check-out",
     "move_out_date",
   ),
-  review: op(
-    "approvals",
-    "Start review",
-    "approvals/I/review",
-    "submission_version",
-  ),
-  approve: op(
-    "approvals",
-    "Approve",
-    "approvals/I/approve",
-    "submission_version remarks?",
-  ),
-  reject: op(
-    "approvals",
-    "Reject",
-    "approvals/I/reject",
-    "submission_version reason",
-  ),
-  clarify: op(
-    "approvals",
-    "Request correction",
-    "approvals/I/clarification",
-    "submission_version reason requested_corrections",
-  ),
 } satisfies Record<string, Operation>;
 export type Action = keyof typeof actions;
 export function payload(a: Action, d: Row, s: string) {
@@ -393,10 +363,5 @@ export function payload(a: Action, d: Row, s: string) {
   }
   if (a === "assign") return { society_id: d.assignment };
   if (a === "grant") return {};
-  if (a === "clarify")
-    body.requested_corrections = String(d.requested_corrections)
-      .split(",")
-      .map((x) => x.trim())
-      .filter(Boolean);
   return body;
 }

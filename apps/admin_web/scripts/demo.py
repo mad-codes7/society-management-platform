@@ -16,6 +16,8 @@ os.chdir(backend)
 settings = dotenv_values(".env")
 private = Path.home() / ".smp-admin-local"
 setup = sys.argv[1:] == ["--setup"]
+if sys.argv[1:] not in ([], ["--setup"], ["--demo-gates"]):
+    raise SystemExit("Choose --setup, --demo-gates or no arguments.")
 if setup:
     private.mkdir(mode=0o700, exist_ok=True)
 
@@ -49,6 +51,9 @@ with psycopg.connect(url, connect_timeout=5) as db:
 if setup:
     run("alembic", "upgrade", "head")
 run("alembic", "current", "--check-heads")
+if sys.argv[1:] == ["--demo-gates"]:
+    run("scripts.seed_demo", "--development-only")
+    sys.exit(0)
 secret = key("portal")
 with psycopg.connect(url) as db:
     if not db.execute("SELECT to_regclass('public.auth_login_rate_windows')").fetchone()[0]:
