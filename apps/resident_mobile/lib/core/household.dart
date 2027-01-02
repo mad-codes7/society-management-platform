@@ -45,7 +45,6 @@ extension _HouseholdReader on AuthApi {
     List<OwnResidence> records,
     String person,
   ) async {
-    if (records.isEmpty) return SocietyHome._(membership, records);
     final society = membership.society;
     final units = <String, String>{};
     final items = <Section, List<HouseholdItem>>{};

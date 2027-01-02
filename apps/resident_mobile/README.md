@@ -35,9 +35,8 @@ Sign in with email and password, then choose your society. **Household** shows
 your profile, family and emergency contacts. **Vehicles** lists registrations.
 **History** shows occupancy, ownership and leases. These records are read-only.
 
-Use **Switch society** on Home to change societies. The local demo names
-Amber Lantern and Indigo Kite come from the demo setup. Other societies
-show their ID until the API provides names.
+Use **Switch society** on Home to change societies. Society names come from
+the signed-in account's `/api/v1/auth/me` response.
 
 ## Check a change
 

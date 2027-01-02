@@ -10,7 +10,7 @@ import 'session_test.dart'
 
 const resident = '50000000-0000-4000-8000-000000000001';
 
-AuthApi fixture({bool denied = false}) {
+AuthApi fixture({bool denied = false, bool nonResidentOwner = false}) {
   return AuthApi(
     origin,
     MockClient((r) async {
@@ -27,7 +27,7 @@ AuthApi fixture({bool denied = false}) {
         case '/api/v1/auth/me':
           return profile([a]);
         case '/api/v1/residents/societies/$a':
-          return ok([residence(a, person, 'Asha')]);
+          return ok(nonResidentOwner ? [] : [residence(a, person, 'Asha')]);
         case '/api/v1/properties/societies/$a/units':
           return denied
               ? http.Response('', 403)
@@ -58,7 +58,18 @@ AuthApi fixture({bool denied = false}) {
                   {...own, 'person_id': unit, 'registration_number': 'Wrong'},
                 ]);
         case '/api/v1/ownerships/societies/$a':
-          return ok([]);
+          return ok(
+            nonResidentOwner
+                ? [
+                    {
+                      ...own,
+                      'ownership_type': 'PRIMARY',
+                      'share_percentage': '100',
+                      'start_date': '2026-01-01',
+                    },
+                  ]
+                : [],
+          );
         case '/api/v1/leases/societies/$a':
           return ok([
             {...own, 'tenant_person_id': person, 'lease_start': '2026-01-01'},
@@ -78,6 +89,21 @@ AuthApi fixture({bool denied = false}) {
 
 void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+  testWidgets(
+    'non-resident owners can see their authorized ownership history',
+    (t) async {
+      final api = fixture(nonResidentOwner: true);
+      await api.storage.write(key: api.key, value: 'a' * 43);
+      await t.pumpWidget(ResidentApp(api: api));
+      await t.pumpAndSettle();
+      await t.tap(find.text(a));
+      await t.pumpAndSettle();
+      expect(find.text('No linked home'), findsOneWidget);
+      await t.tap(find.byType(NavigationDestination).at(3));
+      await t.pumpAndSettle();
+      expect(find.text('Flat 702 · PRIMARY · 100%'), findsOneWidget);
+    },
+  );
   test(
     'denied records stay distinct from empty or authorized records',
     () async {

@@ -15,7 +15,8 @@ class AuthFailure implements Exception {
 
 class Membership {
   final String id, society;
-  const Membership(this.id, this.society);
+  final String? societyName;
+  const Membership(this.id, this.society, {this.societyName});
 }
 
 class AuthApi {
@@ -174,7 +175,16 @@ class AuthApi {
           'society_id': String society,
           'status': 'ACTIVE',
         } when _uuid.hasMatch(id) && _uuid.hasMatch(society)) {
-          active.add(Membership(id, society));
+          final name = row['society_name'];
+          active.add(
+            Membership(
+              id,
+              society,
+              societyName: name is String && name.trim().isNotEmpty
+                  ? name.trim()
+                  : null,
+            ),
+          );
         }
       }
       return (person: person, memberships: active);
@@ -216,17 +226,7 @@ class AuthApi {
     return (await _profile()).memberships;
   });
 
-  String societyLabel(Membership row) {
-    if (origin.scheme == 'http') {
-      switch (row.society) {
-        case '04100000-0000-4000-8000-000000000001':
-          return 'Amber Lantern';
-        case '04100000-0000-4000-8000-000000000002':
-          return 'Indigo Kite';
-      }
-    }
-    return row.society;
-  }
+  String societyLabel(Membership row) => row.societyName ?? row.society;
 
   Future<SocietyHome> select(Membership choice) => _serial(() async {
     final profile = await _profile();

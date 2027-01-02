@@ -81,6 +81,10 @@ class _ResidentHomeState extends State<ResidentHome> {
   Widget build(BuildContext context) {
     final type = Theme.of(context).textTheme;
     final hasHome = home.records.isNotEmpty;
+    final hasPersonalRecords =
+        hasHome ||
+        home.items.values.any((items) => items.isNotEmpty) ||
+        home.errors.isNotEmpty;
     return PopScope(
       canPop: page == 0,
       onPopInvokedWithResult: (popped, _) {
@@ -101,7 +105,7 @@ class _ResidentHomeState extends State<ResidentHome> {
             ),
           ],
         ),
-        bottomNavigationBar: hasHome
+        bottomNavigationBar: hasPersonalRecords
             ? NavigationBar(
                 selectedIndex: page,
                 onDestinationSelected: (i) => setState(() => page = i),
@@ -171,7 +175,7 @@ class _ResidentHomeState extends State<ResidentHome> {
                             ],
                           ),
                         ),
-                      if (hasHome)
+                      if (hasPersonalRecords)
                         Panel('My records', [
                           shortcut(1, Section.family),
                           shortcut(2, Section.vehicles),

@@ -117,6 +117,15 @@ void main() {
                             : '20000000-0000-4000-8000-000000000002',
                         'society_id': s == 'ACTIVE' ? activeId : disabledId,
                         'status': s,
+                        'society_name': s == 'ACTIVE'
+                            ? 'Amber Court'
+                            : 'Hidden Court',
+                        'roles': ['tenant'],
+                        'permissions': [
+                          'notification:read',
+                          'property:read',
+                          'resident:read',
+                        ],
                       },
                   ],
                 }),
@@ -136,7 +145,11 @@ void main() {
       await t.enterText(find.byType(TextField).last, 'test');
       await t.tap(find.text('Sign in'));
       await t.pumpAndSettle();
-      expect(find.text(activeId), hasActive ? findsOneWidget : findsNothing);
+      expect(
+        find.text('Amber Court'),
+        hasActive ? findsOneWidget : findsNothing,
+      );
+      expect(find.text('Hidden Court'), findsNothing);
       if (!hasActive) {
         expect(find.textContaining('No active society'), findsOneWidget);
       }
