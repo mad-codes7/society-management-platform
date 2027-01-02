@@ -10,10 +10,12 @@ import {
   Row,
 } from "../lib/catalog";
 import Workspace from "../components/Workspace";
-type Page = Section | "overview";
+import Operations from "../components/Operations";
+const pages = [...sections, "approvals", "gates"] as const;
+type Page = typeof pages[number] | "overview";
 function readRoute(): Page {
   const page = location.pathname.split("/")[2] as Section;
-  return sections.includes(page) ? page : "overview";
+  return (pages as readonly string[]).includes(page) ? page : "overview";
 }
 function Brand() {
   return (
@@ -178,7 +180,7 @@ export default function Portal() {
       <aside>
         <Brand />
         <nav>
-          {(["overview", ...sections] as Page[])
+          {(["overview", ...pages] as Page[])
             .filter((x) => me.platform || !platform(x))
             .map((p) => (
               <div key={p}>
@@ -209,7 +211,7 @@ export default function Portal() {
                     }
                   }}
                 >
-                  {titles[p]}
+                  {p==="approvals"?"Resident approvals":p==="gates"?"Gates & guards":titles[p]}
                 </a>
               </div>
             ))}
@@ -238,6 +240,8 @@ export default function Portal() {
             Sign out
           </button>
         </header>
+        {current==="approvals" || current==="gates" ?
+          <Operations key={current+society} section={current} society={society} who={me} /> :
         <Workspace
           key={current + society}
           section={current}
@@ -245,7 +249,7 @@ export default function Portal() {
           choices={choices}
           go={go}
           reload={() => refresh(me, society)}
-        />
+        />}
       </main>
     </div>
   );

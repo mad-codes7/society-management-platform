@@ -399,3 +399,17 @@ pre {
     gap: 8px;
   }
 }
+
+.ops { overflow-wrap: anywhere; }
+.ops fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.ops section { margin-block: 16px; }
+.ops form, .ops .entry { padding-block: 16px; border-top: 1px solid #d9e1e7; }
+.ops form, .ops dl { display: grid; gap: 12px; }
+.ops form { max-width: 36rem; margin-top: 12px; }
+.ops summary { cursor: pointer; margin-top: 14px; }
+.ops textarea { width: 100%; min-height: 6rem; padding: 10px; font: inherit; }
+.ops input[type=checkbox] { width: auto; }
+.ops dt { font-weight: 600; text-transform: capitalize; }
+.ops dd { margin: 4px 0 4px 12px; }
+.ops code { display: block; user-select: all; margin-block: 12px; }
+.ops label, .ops input, .ops select { min-width: 0; max-width: 100%; }

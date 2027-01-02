@@ -46,10 +46,6 @@ test("reject missing foreign keys and invalid floor count", () => {
     validate(actions.building.fields, { name: "X", total_floors: "201" }),
   );
 });
-test("approval version is required", () =>
-  assert.throws(() =>
-    validate(actions.reject.fields, { reason: "missing proof" }),
-  ));
 test("transfer validates independent payload and existing ownership", () => {
   const transfer = {
     transfer_date: "2026-04-02",

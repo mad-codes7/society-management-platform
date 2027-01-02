@@ -1,7 +1,6 @@
 import type { Row, Action, Section, Identity } from "./catalog";
 export type List = { items: Row[]; total: number; pending?: boolean };
 type Returns = {
-  reviewFile: Row;
   me: Identity;
   login: Identity;
   logout: { revoked: boolean };

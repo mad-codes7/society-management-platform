@@ -8,7 +8,7 @@ export default async function Route({
 }) {
   const { scope, section } = await params;
   if (
-    !["overview", ...sections].includes(section) ||
+    !["overview","approvals","gates", ...sections].includes(section) ||
     scope !== (platform(section) ? "platform" : "society")
   )
     notFound();

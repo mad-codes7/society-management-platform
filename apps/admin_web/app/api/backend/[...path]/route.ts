@@ -1,3 +1,4 @@
+import { operate } from "../../../../lib/operations";
 import { identity, permitted, open, seal, validOrigin } from "../../../../lib/security";
 import { NextRequest, NextResponse } from "next/server";
 import { createHash, randomBytes } from "node:crypto";
@@ -65,6 +66,7 @@ async function send(
   method = "GET",
   data?: unknown,
   token?: string,
+  retryKey?: string,
 ) {
   const base = process.env.BACKEND_URL || "http://127.0.0.1:8000";
   const response = await fetch(
@@ -76,12 +78,25 @@ async function send(
       signal: AbortSignal.timeout(12000),
       headers: {
         "Content-Type": "application/json",
+        ...(retryKey ? {"Idempotency-Key":retryKey} : {}),
         ...(token ? { Authorization: "Bearer " + token } : {}),
       },
       body: data === undefined ? undefined : JSON.stringify(data),
     },
   );
   if (response.status === 204) return {};
+  if (response.ok && path.includes("/content?token=")) {
+    const mime = response.headers.get("content-type")?.split(";")[0];
+    const ext = mime==="application/pdf" ? "pdf" : mime==="image/png" ? "png" : mime==="image/jpeg" ? "jpg" : null;
+    if (!ext || !response.body) return fail(502,"Unsupported document.");
+    return new NextResponse(response.body,{headers:{
+      "Content-Type":"application/octet-stream",
+      "Content-Disposition":'attachment; filename="application-proof.'+ext+'"',
+      "Cache-Control":"private, no-store",
+      "Content-Security-Policy":"sandbox",
+      "X-Content-Type-Options":"nosniff",
+    }});
+  }
   const json = await response.json().catch(() => null);
   if (!response.ok) {
     const status = response.status;
@@ -174,8 +189,9 @@ async function work(db: PoolClient, key: string, op: string, body: unknown) {
   if (!row) fail(401, "Sign in required.");
   let rotated = false;
   async function api(path: string, method = "GET", data?: unknown) {
+    const retryKey = method==="POST" && /^approvals\/[^/]+\/(review|clarification|approve|reject)$/.test(path) ? randomBytes(16).toString("hex") : undefined;
     try {
-      return await send(path, method, data, row.access_token);
+      return await send(path, method, data, row.access_token, retryKey);
     } catch (err) {
       if (!(err instanceof Failure) || err.status !== 401 || rotated) throw err;
       rotated = true;
@@ -194,18 +210,19 @@ async function work(db: PoolClient, key: string, op: string, body: unknown) {
       );
       if (!updated.rowCount) return fail(401, "Session expired.");
       Object.assign(row, t);
-      return send(path, method, data, t.access_token);
+      return send(path, method, data, t.access_token, retryKey);
     }
   }
   const who = context(await api("auth/me"));
   if (op === "me") return result(who);
+  if(op==="operations"){
+    const output = await operate(who,body,api,fail);
+    return output instanceof NextResponse ? output : result(output);
+  }
   const q = input.parse(body);
   const s = q.society || "";
   const action = Object.hasOwn(actions, op) ? actions[op as Action] : undefined;
-  const section =
-    op === "reviewFile"
-      ? "approvals"
-      : (action?.section ?? sections.find((x) => x === op));
+  const section = action?.section ?? sections.find(x=>x===op);
   if (!section) return fail(404, "Unknown operation.");
   if (platform(section)) {
     if (!who.platform) fail(403, "Platform access required.");
@@ -214,10 +231,6 @@ async function work(db: PoolClient, key: string, op: string, body: unknown) {
     (!who.platform && !who.choices.some((c) => c.society_id === s))
   )
     fail(403, "Select an authorized society.");
-  if (section === "approvals") {
-    if (action || op === "reviewFile") return fail(409, "Approval integration pending.");
-    return result({ items: [], total: 0, pending: true });
-  }
   if (!who.platform) {
     const choice = who.choices.find(c => c.society_id === s);
     if (!choice || !permitted(choice.permissions, section, !!action))
@@ -248,7 +261,7 @@ async function work(db: PoolClient, key: string, op: string, body: unknown) {
         fail(403, "Invalid building.");
     }
     let path = substitute(route);
-    if (["societies", "audit", "approvals"].includes(section)) {
+    if (["societies", "audit"].includes(section)) {
       const search = new URLSearchParams({
         limit: "20",
         offset: String(q.page * 20),

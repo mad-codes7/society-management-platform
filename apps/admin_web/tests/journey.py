@@ -29,10 +29,10 @@ with sync_playwright() as playwright:
     assert "Indigo" in page.locator("tbody").inner_text()
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     print("Browser: sign in, ownership names, switch and mobile width passed")
-    def call(op,expected=200,**body):
-        response=page.request.post(base+"/api/backend/"+op,headers={"Origin":base,"X-Portal":"1","Content-Type":"application/json"},data=body)
-        print(op,response.status)
-        assert response.status==expected,(op,response.text()[:200])
+    def call(endpoint,expected=200,**body):
+        response=page.request.post(base+"/api/backend/"+endpoint,headers={"Origin":base,"X-Portal":"1","Content-Type":"application/json"},data=body)
+        print(endpoint,response.status)
+        assert response.status==expected,(endpoint,response.text()[:200])
         return response.json()
     def login(user,code=200):
         return call("login",code,email="demo."+user+"@example.com",password=password)
@@ -100,6 +100,6 @@ with sync_playwright() as playwright:
         call(op,society=amber,record=row[pk],fields=fields)
     write("moveIn",unit_id=u,person_id=p,occupancy_type="OWNER",move_in_date="2025-04-01")
     assert any(r["action"]=="building_created" and r["entity_id"]==b for r in call("audit",society=amber,query="building_created")["items"])
-    assert call("approvals",society=amber)["pending"]
+    assert "items" in call("operations",society=amber,op="queue",fields={"page":0})
     call("logout")
     browser.close()
