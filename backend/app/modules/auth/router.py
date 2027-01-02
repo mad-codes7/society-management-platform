@@ -142,7 +142,9 @@ def logout(data: RefreshTokenRequest, db: Session = Depends(get_db)) -> Response
 
 @router.get("/me", response_model=CurrentUserResponse)
 def get_me(
+    response: Response,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> CurrentUserResponse:
+    response.headers["Cache-Control"] = "no-store"
     return service.get_current_user(db, current_user)

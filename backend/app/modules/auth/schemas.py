@@ -32,6 +32,9 @@ class MembershipSummary(BaseModel):
     membership_id: UUID
     society_id: UUID
     status: str = Field(max_length=20)
+    society_name: str
+    roles: list[str]
+    permissions: list[str]
 
 
 class CurrentUserResponse(BaseModel):
