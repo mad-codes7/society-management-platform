@@ -1,4 +1,5 @@
 // Only modify this test's session in a marked demo database.
+import {seal} from "../lib/security.ts";
 import { Pool } from "pg";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
@@ -30,8 +31,8 @@ assert.equal(login.status, 200);
 cookie = login.headers.get("set-cookie").split(";")[0];
 const key = createHash("sha256").update(cookie.split("=")[1]).digest("hex");
 const update = await db.query(
-  "UPDATE admin_web.sessions SET access_token='expired-test' WHERE key_hash=$1",
-  [key],
+  "UPDATE admin_web.sessions_v2 SET access_token=$2 WHERE key_hash=$1",
+  [key, seal("expired-test", key + ":access")],
 );
 assert.equal(update.rowCount, 1);
 const checks = await Promise.all([post("me"), post("me"), post("me")]);
@@ -40,7 +41,7 @@ assert.deepEqual(
   [200, 200, 200],
 );
 await db.query(
-  "UPDATE admin_web.sessions SET expires=now()-interval '1 second' WHERE key_hash=$1",
+  "UPDATE admin_web.sessions_v2 SET expires=now()-interval '1 second' WHERE key_hash=$1",
   [key],
 );
 assert.equal((await post("me")).status, 401);

@@ -58,7 +58,7 @@ with sync_playwright() as playwright:
     uid=call("account",fields=dict(first_name="Local",last_name="Test",email=tag+"@example.com",initial_password=password))["user_id"]
     mid=call("assign",fields=dict(user_id=uid,assignment=new))["membership_id"]
     call("grant",fields=dict(membership_id=mid))
-    assert any(x["membership_id"]==mid for x in call("administrators")["items"])
+    assert call("administrators")["pending"]
     call("changeAdmin",record=mid,user=uid,fields=dict(email=tag+"@example.com",is_active="true",first_name="Edited"))
     for state in ["INACTIVE","ACTIVE"]:
         call("membership",record=mid,fields={"status":state})

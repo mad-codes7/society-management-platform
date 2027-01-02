@@ -1,3 +1,4 @@
+import { identity, permitted, open, seal, validOrigin } from "../../../../lib/security";
 import { NextRequest, NextResponse } from "next/server";
 import { createHash, randomBytes } from "node:crypto";
 import { Pool, PoolClient } from "pg";
@@ -59,15 +60,6 @@ const tokens = z.object({
   refresh_token: z.string().min(1),
   refresh_expires_at: z.string(),
 });
-const profile = z.object({
-  email: z.string(),
-  user_id: id,
-  is_super_admin: z.boolean(),
-  is_active: z.boolean(),
-  memberships: z.array(
-    z.object({ membership_id: id, society_id: id, status: z.string() }),
-  ),
-});
 async function send(
   path: string,
   method = "GET",
@@ -76,7 +68,7 @@ async function send(
 ) {
   const base = process.env.BACKEND_URL || "http://127.0.0.1:8000";
   const response = await fetch(
-    base + (path === "openapi.json" ? "/" : "/api/v1/") + path,
+    base + "/api/v1/" + path,
     {
       method,
       cache: "no-store",
@@ -115,27 +107,13 @@ async function send(
   if (!json) fail(502, "Unexpected API response.");
   return json;
 }
-async function context(db: PoolClient, raw: unknown) {
-  const me = profile.parse(raw);
-  if (!me.is_active) fail(403, "Inactive account.");
-  const choices = me.is_super_admin
-    ? []
-    : (
-        await db.query(
-          "SELECT society_id,name,membership_id FROM admin_web.admins WHERE user_id=$1 AND enabled ORDER BY name",
-          [me.user_id],
-        )
-      ).rows.filter((r) =>
-        me.memberships.some(
-          (m) =>
-            m.status === "ACTIVE" &&
-            m.membership_id === r.membership_id &&
-            m.society_id === r.society_id,
-        ),
-      );
-  if (!me.is_super_admin && !choices.length)
-    fail(403, "An active society administrator role is required.");
-  return { email: me.email, platform: me.is_super_admin, choices };
+function context(raw: unknown) {
+  return identity(raw) ?? fail(403, "An active administrator role is required.");
+}
+function expiry(raw: string) {
+  const time = Date.parse(raw);
+  if (!Number.isFinite(time) || time <= Date.now()) return fail(401, "Session expired.");
+  return new Date(time);
 }
 async function work(db: PoolClient, key: string, op: string, body: unknown) {
   if (op === "login") {
@@ -144,25 +122,24 @@ async function work(db: PoolClient, key: string, op: string, body: unknown) {
       .parse(body);
     const t = tokens.parse(await send("auth/login", "POST", credentials));
     try {
-      const who = await context(
-        db,
+      const who = context(
         await send("auth/me", "GET", undefined, t.access_token),
       );
       const sid = randomBytes(32).toString("hex");
       await db.query(
-        "DELETE FROM admin_web.sessions WHERE expires<=now() OR key_hash=$1",
+        "DELETE FROM admin_web.sessions_v2 WHERE expires<=now() OR key_hash=$1",
         [key],
       );
-      await db.query("INSERT INTO admin_web.sessions VALUES($1,$2,$3,$4)", [
-        hash(sid),
-        t.access_token,
-        t.refresh_token,
-        t.refresh_expires_at,
-      ]);
+      const k = hash(sid);
+      const until = expiry(t.refresh_expires_at);
+      await db.query(
+        "INSERT INTO admin_web.sessions_v2(key_hash,access_token,refresh_token,expires) VALUES($1,$2,$3,$4)",
+        [k, seal(t.access_token, k + ":access"), seal(t.refresh_token, k + ":refresh"), until],
+      );
       const res = result(who);
       res.cookies.set(cookie, sid, {
         ...options,
-        expires: new Date(t.refresh_expires_at),
+        expires: until,
       });
       return res;
     } catch (e) {
@@ -174,10 +151,15 @@ async function work(db: PoolClient, key: string, op: string, body: unknown) {
   }
   const row = (
     await db.query(
-      "SELECT * FROM admin_web.sessions WHERE key_hash=$1 AND expires>now() FOR UPDATE",
+      "SELECT * FROM admin_web.sessions_v2 WHERE key_hash=$1 AND expires>clock_timestamp() FOR UPDATE",
       [key],
     )
   ).rows[0];
+  if (row && row.expires.getTime() <= Date.now()) return fail(401, "Session expired.");
+  if (row) {
+    row.access_token = open(row.access_token, key + ":access");
+    row.refresh_token = open(row.refresh_token, key + ":refresh");
+  }
   if (op === "logout") {
     let revoked = true;
     if (row)
@@ -186,7 +168,7 @@ async function work(db: PoolClient, key: string, op: string, body: unknown) {
       }).catch(() => {
         revoked = false;
       });
-    await db.query("DELETE FROM admin_web.sessions WHERE key_hash=$1", [key]);
+    await db.query("DELETE FROM admin_web.sessions_v2 WHERE key_hash=$1", [key]);
     return result({ revoked });
   }
   if (!row) fail(401, "Sign in required.");
@@ -201,16 +183,21 @@ async function work(db: PoolClient, key: string, op: string, body: unknown) {
         refresh_token: row.refresh_token,
       })
         .then((v) => tokens.parse(v))
-        .catch(() => fail(401, "Session expired. Sign in again."));
-      await db.query(
-        "UPDATE admin_web.sessions SET access_token=$1,refresh_token=$2,expires=$3 WHERE key_hash=$4",
-        [t.access_token, t.refresh_token, t.refresh_expires_at, key],
+        .catch((e) => {
+          if (e instanceof Failure && [400,401,403,422].includes(e.status))
+            return fail(401, "Session expired. Sign in again.");
+          throw e;
+        });
+      const updated = await db.query(
+        "UPDATE admin_web.sessions_v2 SET access_token=$1,refresh_token=$2,expires=least(expires,$3) WHERE key_hash=$4 AND expires>clock_timestamp()",
+        [seal(t.access_token, key + ":access"), seal(t.refresh_token, key + ":refresh"), expiry(t.refresh_expires_at), key],
       );
+      if (!updated.rowCount) return fail(401, "Session expired.");
       Object.assign(row, t);
       return send(path, method, data, t.access_token);
     }
   }
-  const who = await context(db, await api("auth/me"));
+  const who = context(await api("auth/me"));
   if (op === "me") return result(who);
   const q = input.parse(body);
   const s = q.society || "";
@@ -227,6 +214,15 @@ async function work(db: PoolClient, key: string, op: string, body: unknown) {
     (!who.platform && !who.choices.some((c) => c.society_id === s))
   )
     fail(403, "Select an authorized society.");
+  if (section === "approvals") {
+    if (action || op === "reviewFile") return fail(409, "Approval integration pending.");
+    return result({ items: [], total: 0, pending: true });
+  }
+  if (!who.platform) {
+    const choice = who.choices.find(c => c.society_id === s);
+    if (!choice || !permitted(choice.permissions, section, !!action))
+      return fail(403, "Insufficient permissions.");
+  }
   const list = async (path: string) => {
     const v = await api(path);
     if (!Array.isArray(v) && !Array.isArray(v.items))
@@ -243,31 +239,9 @@ async function work(db: PoolClient, key: string, op: string, body: unknown) {
       .map((k) => (k === "S" ? s : k === "I" ? id.parse(q.record) : k))
       .join("/")
       .replace("society_id=S", "society_id=" + s);
-  if (section === "approvals") {
-    const spec = await send("openapi.json");
-    if (
-      process.env.ENABLE_MB02 !== "true" ||
-      !spec.paths?.["/api/v1/approvals/societies/{society_id}"]?.get
-    ) {
-      if (action || op === "reviewFile") fail(409, "Approval API unavailable.");
-      return result({ items: [], total: 0, pending: true });
-    }
-  }
-  if (op === "reviewFile") {
-    const route = "approvals/" + id.parse(q.record);
-    const file = await api(route);
-    if (file.society_id !== s) fail(404, "Record unavailable in this society.");
-    const history = await api(route + "/history");
-    const documents = await api(route + "/documents");
-    return result({ file, history, documents });
-  }
   if (!action) {
-    if (section === "administrators") {
-      const rows = (
-        await db.query("SELECT * FROM admin_web.admins ORDER BY name,email")
-      ).rows;
-      return result({ items: rows, total: rows.length });
-    }
+    if (section === "administrators")
+      return result({ items: [], total: 0, pending: true });
     if (section === "floors") {
       const buildings = await list(substitute(collections.buildings[2]));
       if (!buildings.items.some((b) => b.building_id === q.record))
@@ -279,7 +253,7 @@ async function work(db: PoolClient, key: string, op: string, body: unknown) {
         limit: "20",
         offset: String(q.page * 20),
       });
-      if (q.query && section !== "approvals")
+      if (q.query)
         search.set(section === "audit" ? "action" : "search", q.query);
       path += (path.includes("?") ? "&" : "?") + search;
     }
@@ -293,10 +267,7 @@ async function work(db: PoolClient, key: string, op: string, body: unknown) {
     return fail(422, (err as Error).message);
   }
   if (action.row && !platform(section)) {
-    const target =
-      section === "approvals"
-        ? await api("approvals/" + id.parse(q.record))
-        : (await list(substitute(route))).items.find((x) => x[pk] === q.record);
+    const target = (await list(substitute(route))).items.find((x) => x[pk] === q.record);
     if (!target || target.society_id !== s)
       fail(404, "Record unavailable in this society.");
     try {
@@ -304,11 +275,6 @@ async function work(db: PoolClient, key: string, op: string, body: unknown) {
     } catch (e) {
       return fail(422, (e as Error).message);
     }
-    if (
-      section === "approvals" &&
-      target.submission_version !== data.submission_version
-    )
-      fail(409, "Submission changed. Reload before reviewing.");
   }
   let path = substitute(action.path);
   if (path.includes("/U"))
@@ -343,10 +309,8 @@ export async function POST(
     return result({ detail: "Request too large." }, 413);
   if (
     path.length !== 1 ||
-    req.headers.get("origin") !==
-      (process.env.PORTAL_ORIGIN || req.nextUrl.origin) ||
-    req.headers.get("content-type") !== "application/json" ||
-    req.headers.get("x-portal") !== "1"
+    !validOrigin(req.headers, process.env.PORTAL_ORIGIN ||
+      (process.env.NODE_ENV === "production" ? "" : req.nextUrl.origin))
   )
     return result({ detail: "Invalid request origin or headers." }, 403);
   const sid = req.cookies.get(cookie)?.value || "";
@@ -356,15 +320,37 @@ export async function POST(
   let db: PoolClient | undefined;
   let res: NextResponse;
   try {
-    const body = await req.json();
+    const reader = req.body?.getReader();
+    if (!reader) return result({ detail: "JSON body required." }, 400);
+    let length = 0;
+    const parts: Uint8Array[] = [];
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      length += chunk.value.length;
+      if (length > 32768) {
+        await reader.cancel();
+        return result({ detail: "Request too large." }, 413);
+      }
+      parts.push(chunk.value);
+    }
+    let body: unknown;
+    try {
+      body = JSON.parse(Buffer.concat(parts).toString("utf8"));
+    } catch {
+      return result({ detail: "Invalid JSON." }, 400);
+    }
     if (!process.env.PORTAL_DATABASE_URL)
       fail(
         503,
-        "Portal session database missing. Run start-dev.ps1, then restart Next.js.",
+        "Portal session database missing. Run setup-dev.ps1, then restart Next.js.",
       );
+    if (new URL(process.env.PORTAL_DATABASE_URL!).username !== "smp_portal")
+      return result({ detail: "Dedicated session login required." }, 503);
     const pool = (globalPool.portal ??= new Pool({
       connectionString: process.env.PORTAL_DATABASE_URL,
       max: 12,
+      statement_timeout: 15000,
       connectionTimeoutMillis: 5000,
     }));
     db = await pool.connect();
@@ -373,10 +359,14 @@ export async function POST(
       res = await work(db, key, op, body);
     } catch (e) {
       if (e instanceof Failure && e.status === 401 && op !== "login")
-        await db.query("DELETE FROM admin_web.sessions WHERE key_hash=$1", [
+        await db.query("DELETE FROM admin_web.sessions_v2 WHERE key_hash=$1", [
           key,
         ]);
-      if (!(e instanceof Failure || e instanceof z.ZodError)) throw e;
+      // Commit any successful refresh even if a later upstream call failed.
+      if (!(e instanceof Failure || e instanceof z.ZodError)) {
+        if (op === "login") throw e;
+        e = new Failure(503, "Service unavailable. Check before retrying.");
+      }
       res = result(
         {
           detail: e instanceof Failure ? e.message : "Invalid request fields.",

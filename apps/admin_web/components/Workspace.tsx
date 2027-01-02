@@ -24,7 +24,7 @@ type Props = {
 const metrics: Section[] = ["buildings", "units", "residents", "vehicles"];
 const tips: Partial<Record<Section, string>> = {
   administrators:
-    "Create an account, add a membership, then grant the admin role. Keep each returned ID for the next step. The directory lists assigned administrators.",
+    "Create an account, add a membership, then grant the admin role. Keep each returned ID for the next step. The directory is pending a backend listing API.",
   societies:
     "Platform directory across all societies. Suspension affects access for that entire society.",
   floors:
@@ -296,7 +296,7 @@ export default function Workspace({
           {message}
         </p>
       )}
-      {pending ? (
+      {pending && section === "approvals" ? (
         <section>
           <h2>Review queue unavailable</h2>
           <p>

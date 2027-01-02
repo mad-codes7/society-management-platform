@@ -1,19 +1,25 @@
-# SK-01–03 review notes
+# PR 22 release checks
 
-Baseline: feat/admin-web-foundation at f0af1aedb96a94c16599ebce4318732977c73ea3 in the supplied ZIP. The default GitHub tree matched that commit at review. The comparison used the backend/app Python sources with normalized line endings. The portal changes have not been pushed.
+Run from apps/admin_web with Node 22.19 or later supported LTS.
 
-## Exercised on Linux
+    npm ci
+    npm run lint
+    npm run typecheck
+    npm test
+    npm audit
+    npm run build
 
-- Node 24, production Next server, headless Chromium, Python 3.12, uploaded FastAPI application, isolated PostgreSQL 16.16, migrations through 0ce6915ab2df and synthetic seed. Repeated the Python launch with the same data volume and user home. No Docker Engine or PowerShell session was available in this environment.
-- Clean archive installation, TypeScript, ESLint, production build, six validation and lookup tests and npm audit. npm reported zero known findings and an ESLint 9 support warning. Review development toolchain upgrades separately.
-- Browser exercised platform sign-in, Amber to Indigo selection, ownership labels, a 390px viewport, a building form submission and audit UI. The rest of the write journey uses authenticated HTTP requests through the production Next server against FastAPI, not automated clicks on every form.
-- Platform create, edit, suspend and activate. Create admin, assign membership and role, list, update account, toggle membership and remove role.
-- Resident and guard denied. Dual-role account allowed only Amber administration. Amber admin denied Indigo directory and platform listing/creation. Wrong Origin rejected. Logout removes access. One simulated invalid access credential followed by three parallel requests refreshed once. Forced session expiry required sign-in.
-- Building, generated floors, flat creation, unit type creation and change, resident creation, vehicle registration/edit/deactivation, ownership creation/edit/transfer, lease creation/edit/end, occupancy conflict, checkout and check-in. Audit action matched the created building ID. Approval API unavailable state tested.
+Use a disposable marked demo database for tests that write records. Keep production credentials out of local tests. Start FastAPI and the portal on localhost port 3001 as documented. Set DEMO_SEED_PASSWORD privately in the test shell. Install Playwright and Chromium in a separate Python test environment for the browser journey.
 
-## Before marking complete
+    python tests/journey.py
+    node --env-file=.env.local --experimental-strip-types tests/expiry.mjs
 
-1. Test Windows startup after reboot on your original seeded volume. Review the portal schema, role grants, encrypted storage and session approach with Om.
-2. Review visual alignment with the approved Figma and run additional keyboard, mobile, tablet and browser tests. No Figma source was supplied in the code archive.
-3. Check MB-02 against docs/api/onboarding/README.md on feat/resident-onboarding-approval. Confirm a decision changes the live application state and produces a visible audit event. Until then, leave the flag off.
-4. Open a draft pull request to the agreed integration branch. Include only apps/admin_web. Keep any previous .venv-backup or database material out of the commit.
+The browser journey creates synthetic records, checks mobile layout, society isolation, account restrictions, management operations and audit history. The expiry test checks concurrent refresh and expiry using a dedicated test login.
+
+Manual acceptance checks:
+
+1. Run setup twice on disposable data. Confirm the second run retains encrypted sessions and secrets. Verify smp_portal cannot read public.users and the old admins view is gone.
+2. Sign in as Amber admin. Confirm only Amber is available. A super admin can switch societies. Remove a test role and verify access is denied on the next request.
+3. Stop both servers and docker compose stop db. Start using only start-dev.ps1 and npm run dev. Verify the same credentials work and previously saved records remain. Never remove the volume.
+4. Replay a logged-out cookie and expect 401. Check foreign Origin or missing X-Portal gives 403. Verify only an opaque cookie is issued and a staging HTTPS deployment sets Secure, HttpOnly and SameSite=Strict.
+5. Test expired refresh, upstream outage and rollback recovery. Confirm failed writes are checked before retrying. Verify daily startup fails on pending migrations without changing the database.
