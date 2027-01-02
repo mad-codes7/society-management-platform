@@ -32,6 +32,9 @@ class MembershipSummary(BaseModel):
     membership_id: UUID
     society_id: UUID
     status: str = Field(max_length=20)
+    society_name: str
+    roles: list[str]
+    permissions: list[str]
 
 
 class CurrentUserResponse(BaseModel):
@@ -117,3 +120,21 @@ class SocietyAdminResponse(BaseModel):
     is_active: bool
     is_super_admin: bool
     person: SocietyAdminPersonResponse | None
+
+
+class SocietyAdminDirectoryItem(BaseModel):
+    display_name: str
+    user_id: UUID
+    membership_id: UUID
+    is_active: bool
+    membership_status: str
+    joined_at: datetime
+    left_at: datetime | None
+    role_valid_to: datetime | None
+
+
+class SocietyAdminDirectoryPage(BaseModel):
+    items: list[SocietyAdminDirectoryItem]
+    total: int
+    limit: int
+    offset: int

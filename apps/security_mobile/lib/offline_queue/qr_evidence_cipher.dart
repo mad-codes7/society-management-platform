@@ -19,12 +19,28 @@ class QrEvidenceCipher {
   final AesGcm _algorithm = AesGcm.with256bits();
   final Random _random = Random.secure();
 
+  static final _keyLoads = <String, Future<SecretKey>>{};
+
   Future<SecretKey> _loadOrCreateKey() async {
+    final pending = _keyLoads[keyStorageSlot];
+    if (pending != null) return pending;
+    final load = _readOrCreateKey();
+    _keyLoads[keyStorageSlot] = load;
+    try {
+      return await load;
+    } finally {
+      _keyLoads.remove(keyStorageSlot);
+    }
+  }
+
+  Future<SecretKey> _readOrCreateKey() async {
     final existing = await _storage.read(key: keyStorageSlot);
     if (existing != null && existing.isNotEmpty) {
       final bytes = base64Decode(existing);
       if (bytes.length != 32) {
-        throw const FormatException('Invalid QR evidence encryption key length.');
+        throw const FormatException(
+          'Invalid QR evidence encryption key length.',
+        );
       }
       return SecretKey(bytes);
     }

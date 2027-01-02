@@ -64,10 +64,7 @@ class GateSummary {
 
 @immutable
 class EnrolledDeviceInfo {
-  const EnrolledDeviceInfo({
-    required this.deviceId,
-    required this.expiresAt,
-  });
+  const EnrolledDeviceInfo({required this.deviceId, required this.expiresAt});
 
   final String deviceId;
   final DateTime expiresAt;
@@ -90,6 +87,17 @@ class GateAuthorization {
   final String assignmentId;
   final String deviceId;
   final bool offlineAdmissionEnabled;
+}
+
+@immutable
+class GateSnapshotStatus {
+  const GateSnapshotStatus({
+    required this.policyVersion,
+    required this.expiresAt,
+  });
+
+  final int policyVersion;
+  final DateTime expiresAt;
 }
 
 @immutable

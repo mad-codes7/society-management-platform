@@ -5,7 +5,7 @@ from datetime import date
 from getpass import getpass
 import os
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, exists, select, text
@@ -14,7 +14,7 @@ from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.models import (
-    Building, EmergencyContact, FamilyMember, Floor, Lease, OccupancyHistory,
+    Building, EmergencyContact, FamilyMember, Floor, Gate, GuardAssignment, Lease, OccupancyHistory,
     Ownership, Person, Resident, Society, SocietyMembership, Unit, UnitType,
     User, UserRole, Vehicle,
 )
@@ -195,6 +195,32 @@ def seed_society(db: Session, spec: tuple, roles: dict, dual: User, password: st
         ))
 
 
+def seed_demo_gates(db: Session) -> None:
+    for society_id, slug, _, _ in SOCIETIES:
+        for gate_name, login in (
+            ("Demo Main Gate", f"demo.{slug}.guard"),
+            ("Demo Service Gate", "demo.dual" if slug == "indigo" else None),
+        ):
+            gate_id = uuid5(society_id, gate_name)
+            if db.get(Gate, gate_id) is None:
+                db.add(Gate(gate_id=gate_id, society_id=society_id, name=gate_name))
+                db.flush()
+            if login is None:
+                continue
+            assignment_id = uuid5(gate_id, login)
+            if db.get(GuardAssignment, assignment_id) is not None:
+                continue
+            membership = db.scalar(select(SocietyMembership).join(User).where(
+                SocietyMembership.society_id == society_id, User.email == f"{login}@example.com",
+            ))
+            if membership is None:
+                raise DemoSeedError("The existing synthetic guard membership could not be found.")
+            db.add(GuardAssignment(
+                assignment_id=assignment_id, society_id=society_id, gate_id=gate_id,
+                membership_id=membership.membership_id, starts_at=membership.joined_at,
+            ))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--development-only", action="store_true", required=True)
@@ -209,25 +235,25 @@ def main() -> int:
         engine = create_engine(url, connect_args={"hostaddr": "127.0.0.1"}, hide_parameters=True)
         try:
             with Session(engine) as db, db.begin():
-                if not guard_database(db):
-                    print("Demo dataset already initialized. Data and passwords were preserved.")
-                    return 0
-                password = os.environ.get("DEMO_SEED_PASSWORD") or getpass("New local demo password: ")
-                if not MIN_PASSWORD_LENGTH <= len(password) <= 1024:
-                    raise DemoSeedError(f"Use a demo password between {MIN_PASSWORD_LENGTH} and 1024 characters.")
+                initialize = guard_database(db)
                 roles = seed_roles(db)
                 seed_role_permissions(db, roles, seed_permissions(db))
-                create_account(db, "demo.superadmin", "Demo Platform Administrator", password, platform_admin=True)
-                dual = create_account(db, "demo.dual", "Demo Two-Society User", password)
-                for spec in SOCIETIES:
-                    seed_society(db, spec, roles, dual, password)
+                if initialize:
+                    password = os.environ.get("DEMO_SEED_PASSWORD") or getpass("New local demo password: ")
+                    if not MIN_PASSWORD_LENGTH <= len(password) <= 1024:
+                        raise DemoSeedError(f"Use a demo password between {MIN_PASSWORD_LENGTH} and 1024 characters.")
+                    create_account(db, "demo.superadmin", "Demo Platform Administrator", password, platform_admin=True)
+                    dual = create_account(db, "demo.dual", "Demo Two-Society User", password)
+                    for spec in SOCIETIES:
+                        seed_society(db, spec, roles, dual, password)
+                seed_demo_gates(db)
         finally:
             engine.dispose()
     except DemoSeedError as error:
         parser.exit(2, f"Demo seed refused: {error}\n")
     except SQLAlchemyError:
         parser.exit(2, "Demo seed failed. Check the local connection, migrations and database permissions.\n")
-    print("Seeded Amber and Indigo. See docs/frontend-integration.md for test account emails.")
+    print("Amber and Indigo demo records are ready. Existing accounts and passwords were preserved.")
     return 0
 
 

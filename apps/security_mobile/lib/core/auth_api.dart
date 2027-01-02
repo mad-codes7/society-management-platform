@@ -106,22 +106,19 @@ class GuardAuthApi {
         return null;
       }
       if (res.statusCode != 200 || action == 'auth/logout') {
-        throw GuardAuthFailure(
-          switch (res.statusCode) {
-            401 =>
-              action == 'auth/login'
-                  ? 'Check your email and password.'
-                  : 'Session expired. Sign in again.',
-            403 =>
-              'Access denied. Guard permissions or device key are not valid.',
-            404 => 'Requested society or gate resource is unavailable.',
-            409 => 'Operation conflicts with current gate or device state.',
-            422 => 'Check the submitted details.',
-            429 => 'Too many attempts. Try again shortly.',
-            _ => 'Service unavailable. Try again later.',
-          },
-          status: res.statusCode,
-        );
+        throw GuardAuthFailure(switch (res.statusCode) {
+          401 =>
+            action == 'auth/login'
+                ? 'Check your email and password.'
+                : 'Session expired. Sign in again.',
+          403 =>
+            'Access denied. Guard permissions or device key are not valid.',
+          404 => 'Requested society or gate resource is unavailable.',
+          409 => 'Operation conflicts with current gate or device state.',
+          422 => 'Check the submitted details.',
+          429 => 'Too many attempts. Try again shortly.',
+          _ => 'Service unavailable. Try again later.',
+        }, status: res.statusCode);
       }
       return jsonDecode(utf8.decode(res.bodyBytes));
     } on FormatException {
@@ -129,19 +126,19 @@ class GuardAuthApi {
     } on TimeoutException {
       _networkOffline = true;
       throw const GuardAuthFailure(
-        'Request timed out. Offline mode active.',
+        'Request timed out. Offline admission is disabled.',
         isNetworkError: true,
       );
     } on IOException {
       _networkOffline = true;
       throw const GuardAuthFailure(
-        'Network unavailable. Offline mode active.',
+        'Network unavailable. Offline admission is disabled.',
         isNetworkError: true,
       );
     } on http.ClientException {
       _networkOffline = true;
       throw const GuardAuthFailure(
-        'Connection failed. Offline mode active.',
+        'Connection failed. Offline admission is disabled.',
         isNetworkError: true,
       );
     }
@@ -258,7 +255,9 @@ class GuardAuthApi {
           final rawPermissions = row['permissions'];
           final hasGrants = rawRoles is List && rawPermissions is List;
           final roles = rawRoles is List
-              ? List<String>.unmodifiable(rawRoles.whereType<String>().toList()..sort())
+              ? List<String>.unmodifiable(
+                  rawRoles.whereType<String>().toList()..sort(),
+                )
               : const <String>[];
           final permissions = rawPermissions is List
               ? List<String>.unmodifiable(
@@ -315,61 +314,76 @@ class GuardAuthApi {
       }
       await _rotate();
     }
-    return _fetchGuardProfile();
+    try {
+      return await _fetchGuardProfile();
+    } on GuardAuthFailure catch (failure) {
+      if (failure.status == 403) {
+        try {
+          await _logoutInternal();
+        } on GuardAuthFailure {
+          // Keep the original denial.
+        }
+      }
+      rethrow;
+    }
   });
 
   /// Re-validates active membership and confirms guard stays scoped to [choice].
-  Future<GuardMembership> verifySocietySelection(
-    GuardMembership choice,
-  ) => _serial(() async {
-    final profile = await _fetchGuardProfile();
-    final matches = profile.memberships.where(
-      (m) => m.id == choice.id && m.societyId == choice.societyId,
-    );
-    if (matches.length != 1) {
-      throw const GuardAuthFailure(
-        'Society membership is unavailable or revoked.',
-        status: 403,
-      );
-    }
-    return matches.single;
-  });
+  Future<GuardMembership> verifySocietySelection(GuardMembership choice) =>
+      _serial(() async {
+        final profile = await _fetchGuardProfile();
+        final matches = profile.memberships.where(
+          (m) => m.id == choice.id && m.societyId == choice.societyId,
+        );
+        if (matches.length != 1 || !matches.single.canOperateGate) {
+          throw const GuardAuthFailure(
+            'Society membership or gate permission is unavailable.',
+            status: 403,
+          );
+        }
+        return matches.single;
+      });
 
   /// PR #20: Lists the guard's active gate assignments in [societyId].
-  Future<List<GateSummary>> fetchMyGateAssignments(String societyId) =>
-      _serial(() async {
-        final raw = await _requestAuthenticated(
-          'societies/$societyId/guard-assignments/me',
-        );
-        if (raw is! List) {
-          throw const GuardAuthFailure('Unexpected gate assignments response.');
-        }
-        final gates = <GateSummary>[];
-        for (final row in raw) {
-          if (row case {
+  Future<List<GateSummary>> fetchMyGateAssignments(
+    GuardMembership membership,
+  ) => _serial(() async {
+    final societyId = membership.societyId;
+    final raw = await _requestAuthenticated(
+      'societies/$societyId/guard-assignments/me',
+    );
+    if (raw is! List) {
+      throw const GuardAuthFailure('Unexpected gate assignments response.');
+    }
+    final gates = <GateSummary>[];
+    for (final row in raw) {
+      if (row
+          case {
             'assignment_id': String assignmentId,
             'society_id': String rowSocietyId,
             'gate_id': String gateId,
             'gate_name': String gateName,
-            'status': String status,
-          } when _uuid.hasMatch(assignmentId) &&
+            'status': 'ACTIVE',
+            'membership_id': String membershipId,
+          }
+          when _uuid.hasMatch(assignmentId) &&
+              membershipId == membership.id &&
               rowSocietyId == societyId &&
               _uuid.hasMatch(gateId)) {
-            gates.add(
-              GateSummary(
-                gateId: gateId,
-                societyId: societyId,
-                name: gateName,
-                code: gateId.substring(0, 8).toUpperCase(),
-                assignmentId: assignmentId,
-                assignmentStatus: status,
-                isPreviewMock: false,
-              ),
-            );
-          }
-        }
-        return gates;
-      });
+        gates.add(
+          GateSummary(
+            gateId: gateId,
+            societyId: societyId,
+            name: gateName,
+            code: gateId.substring(0, 8).toUpperCase(),
+            assignmentId: assignmentId,
+            isPreviewMock: false,
+          ),
+        );
+      }
+    }
+    return gates;
+  });
 
   Future<EnrolledDeviceInfo?> enrolledDeviceFor({
     required String userId,
@@ -423,7 +437,9 @@ class GuardAuthApi {
     } when _uuid.hasMatch(deviceId) && activeKey.isNotEmpty) {
       final expiresAt = DateTime.tryParse(expiresAtRaw);
       if (expiresAt == null || !expiresAt.isAfter(DateTime.now())) {
-        throw const GuardAuthFailure('Enrolled device credential already expired.');
+        throw const GuardAuthFailure(
+          'Enrolled device credential already expired.',
+        );
       }
       await storage.write(
         key: _deviceStorageKey(userId, societyId, gateId),
@@ -445,50 +461,35 @@ class GuardAuthApi {
     required String gateId,
   }) => _serial(() async {
     final storageSlot = _deviceStorageKey(userId, societyId, gateId);
-    final saved = await storage.read(key: storageSlot);
-    String? activeKey;
-    if (saved != null) {
-      try {
-        final decoded = jsonDecode(saved);
-        if (decoded case {'device_key': String key} when key.isNotEmpty) {
-          activeKey = key;
-        }
-      } on FormatException {
-        activeKey = null;
-      }
-    }
-    if (activeKey == null) {
-      throw const GuardAuthFailure(
-        'Device not enrolled for this gate. Enter a pairing key first.',
-        status: 403,
-      );
-    }
+    final credential = await _activeDeviceCredential(storageSlot);
 
     try {
       final raw = await _requestAuthenticated(
         'societies/$societyId/gates/$gateId/authorize',
         method: 'POST',
-        headers: {'X-Guard-Device-Key': activeKey},
+        headers: {'X-Guard-Device-Key': credential.key},
       );
-      if (raw case {
-        'user_id': String authUserId,
-        'society_id': String authSocietyId,
-        'gate_id': String authGateId,
-        'assignment_id': String assignmentId,
-        'device_id': String deviceId,
-        'offline_admission_enabled': bool offlineAdmissionEnabled,
-      } when authUserId == userId &&
-          authSocietyId == societyId &&
-          authGateId == gateId &&
-          _uuid.hasMatch(assignmentId) &&
-          _uuid.hasMatch(deviceId)) {
+      if (raw
+          case {
+            'user_id': String authUserId,
+            'society_id': String authSocietyId,
+            'gate_id': String authGateId,
+            'assignment_id': String assignmentId,
+            'device_id': String deviceId,
+            'offline_admission_enabled': false,
+          }
+          when authUserId == userId &&
+              authSocietyId == societyId &&
+              authGateId == gateId &&
+              _uuid.hasMatch(assignmentId) &&
+              deviceId == credential.id) {
         return GateAuthorization(
           userId: authUserId,
           societyId: authSocietyId,
           gateId: authGateId,
           assignmentId: assignmentId,
           deviceId: deviceId,
-          offlineAdmissionEnabled: offlineAdmissionEnabled,
+          offlineAdmissionEnabled: false,
         );
       }
       throw const GuardAuthFailure('Unexpected gate authorization response.');
@@ -505,16 +506,83 @@ class GuardAuthApi {
     }
   });
 
+  Future<({String id, String key})> _activeDeviceCredential(String slot) async {
+    final saved = await storage.read(key: slot);
+    if (saved != null) {
+      try {
+        if (jsonDecode(saved)
+            case {
+              'device_id': String id,
+              'device_key': String key,
+              'expires_at': String expires,
+            }
+            when _uuid.hasMatch(id) &&
+                key.isNotEmpty &&
+                (DateTime.tryParse(expires)?.isAfter(DateTime.now()) ??
+                    false)) {
+          return (id: id, key: key);
+        }
+      } on FormatException {
+        // An invalid credential cannot authorize a request.
+      }
+    }
+    throw const GuardAuthFailure(
+      'Device credential unavailable or expired. Pair this device again.',
+      status: 403,
+    );
+  }
+
+  /// Online status only. The JWS is discarded and never used for admission.
+  Future<GateSnapshotStatus> checkSnapshotPolicy({
+    required String userId,
+    required String societyId,
+    required String gateId,
+  }) => _serial(() async {
+    final credential = await _activeDeviceCredential(
+      _deviceStorageKey(userId, societyId, gateId),
+    );
+    final raw = await _requestAuthenticated(
+      'societies/$societyId/gates/$gateId/offline-snapshot',
+      method: 'POST',
+      headers: {'X-Guard-Device-Key': credential.key},
+    );
+    if (raw
+        case {
+          'snapshot_id': String id,
+          'snapshot': String signed,
+          'server_time': int anchor,
+          'expires_at': int expiry,
+          'policy_version': int version,
+          'upload_cutoff_seconds': int cutoff,
+          'offline_admission_enabled': false,
+        }
+        when _uuid.hasMatch(id) &&
+            signed.isNotEmpty &&
+            anchor > 0 &&
+            expiry > anchor &&
+            expiry - anchor <= 86400 &&
+            version > 0 &&
+            cutoff > 0) {
+      return GateSnapshotStatus(
+        policyVersion: version,
+        expiresAt: DateTime.fromMillisecondsSinceEpoch(
+          expiry * 1000,
+          isUtc: true,
+        ),
+      );
+    }
+    throw const GuardAuthFailure(
+      'Unexpected snapshot response. Offline admission is disabled.',
+    );
+  });
+
   Future<void> clearEnrolledDevice({
     required String userId,
     required String societyId,
     required String gateId,
-  }) => storage.delete(key: _deviceStorageKey(userId, societyId, gateId));
-
-  /// Checks connectivity and verifies server rejects admin/resident queries (403).
-  Future<void> verifyGuardRestriction(String societyId) => _serial(() async {
-    await _requestAuthenticated('societies/$societyId');
-  });
+  }) => _serial(
+    () => storage.delete(key: _deviceStorageKey(userId, societyId, gateId)),
+  );
 
   Future<void> logout() => _serial(_logoutInternal);
 
@@ -529,6 +597,4 @@ class GuardAuthApi {
   }
 }
 
-final _uuid = RegExp(
-  r'^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$',
-);
+final _uuid = RegExp(r'^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$');

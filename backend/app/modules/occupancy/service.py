@@ -34,6 +34,8 @@ class OccupancyService:
         society_id: UUID,
         data: OccupancyCheckIn,
         actor_user_id: UUID,
+        *,
+        commit: bool = True,
     ) -> OccupancyHistory:
         move_in_date = data.move_in_date
         unit = self.properties.lock_unit(db, society_id, data.unit_id)
@@ -81,11 +83,15 @@ class OccupancyService:
                     "move_in_date": occupancy.move_in_date.isoformat(),
                 },
             )
-            db.commit()
-            db.refresh(occupancy)
+            if commit:
+                db.commit()
+                db.refresh(occupancy)
+            else:
+                db.flush()
             return occupancy
         except IntegrityError as error:
-            db.rollback()
+            if commit:
+                db.rollback()
             if self._is_occupancy_exclusion_violation(error):
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,

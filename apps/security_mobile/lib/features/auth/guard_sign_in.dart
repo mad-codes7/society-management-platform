@@ -40,7 +40,6 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
   bool isOffline = false;
   int currentTabIndex = 0;
   String? error;
-  String? boundaryStatus;
   String? deviceStatusMessage;
   String? policyFeedback;
 
@@ -140,15 +139,25 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
       if (mounted) setState(() => queuedEvents = const []);
       return;
     }
-    final db = await _ensureDb(preview: previewActive);
+    final source = _activeSource;
+    if (source == QueueEventSource.operational && gateAuthorization == null) {
+      return;
+    }
+    final db = await _ensureDb(preview: source == QueueEventSource.preview);
     final rows = await db.listEvents(
-      source: _activeSource,
+      source: source,
       guardUserId: activeSession.userId,
       deviceId: deviceId,
       societyId: society.societyId,
       gateId: gate.gateId,
     );
-    if (mounted) {
+    if (mounted &&
+        session == activeSession &&
+        selectedSociety == society &&
+        selectedGate == gate &&
+        _activeDeviceId == deviceId &&
+        _activeSource == source &&
+        (source == QueueEventSource.preview || gateAuthorization != null)) {
       setState(() => queuedEvents = rows);
     }
   }
@@ -157,6 +166,10 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
     if (busy) return;
     if (session != null) {
       await _runAuthLoad(leaving: true);
+      return;
+    }
+    if (widget.api?.signedIn ?? false) {
+      await _runAuthLoad();
       return;
     }
     if (formKey.currentState!.validate()) {
@@ -187,16 +200,10 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
     setState(() {
       busy = true;
       error = null;
-      boundaryStatus = null;
       policyFeedback = null;
-      if (leaving || signingIn) {
-        session = null;
-        selectedSociety = null;
-        _clearGateAndDeviceState();
-      } else if (choice == null) {
-        selectedSociety = null;
-        _clearGateAndDeviceState();
-      }
+      selectedSociety = null;
+      _clearGateAndDeviceState();
+      if (leaving || signingIn) session = null;
     });
 
     try {
@@ -211,7 +218,7 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
         if (mounted) emailController.clear();
       } else if (choice != null) {
         final verified = await api.verifySocietySelection(choice);
-        final gates = await api.fetchMyGateAssignments(verified.societyId);
+        final gates = await api.fetchMyGateAssignments(verified);
         selectedSociety = verified;
         _clearGateAndDeviceState();
         assignedGates = gates;
@@ -222,9 +229,9 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
     } on GuardAuthFailure catch (failure) {
       isOffline = failure.isNetworkError || api.networkOffline;
       error = leaving
-          ? 'Local credentials cleared. Server logout pending reconnect.'
+          ? 'Local session cleared. Server logout could not be confirmed.'
           : failure.message;
-      if (!api.signedIn && !failure.isNetworkError) {
+      if (!api.signedIn) {
         session = null;
         selectedSociety = null;
         _clearGateAndDeviceState();
@@ -263,24 +270,41 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
     final api = widget.api;
     if (activeSession == null || society == null || api == null) return;
 
-    final device = await api.enrolledDeviceFor(
-      userId: activeSession.userId,
-      societyId: society.societyId,
-      gateId: gate.gateId,
-    );
-    if (!mounted) return;
     setState(() {
       selectedGate = gate;
-      enrolledDevice = device;
+      enrolledDevice = null;
       gateAuthorization = null;
-      deviceStatusMessage = device != null
-          ? 'Enrolled device loaded from secure storage. Tap Authorize at gate.'
-          : 'Pair this device with an administrator pairing key.';
+      deviceStatusMessage = null;
+      pairingKeyController.clear();
+      queuedEvents = const [];
       policyFeedback = null;
       currentTabIndex = 0;
     });
-    unawaited(_reloadQueue());
+    try {
+      final device = await api.enrolledDeviceFor(
+        userId: activeSession.userId,
+        societyId: society.societyId,
+        gateId: gate.gateId,
+      );
+      if (!_isCurrentGate(activeSession, society, gate)) return;
+      setState(() => enrolledDevice = device);
+    } catch (_) {
+      if (!_isCurrentGate(activeSession, society, gate)) return;
+      setState(
+        () => deviceStatusMessage = 'Secure device storage is unavailable.',
+      );
+    }
   }
+
+  bool _isCurrentGate(
+    GuardSessionInfo activeSession,
+    GuardMembership society,
+    GateSummary gate,
+  ) =>
+      mounted &&
+      session == activeSession &&
+      selectedSociety == society &&
+      selectedGate == gate;
 
   Future<void> _enrollDevice() async {
     final activeSession = session;
@@ -294,29 +318,29 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
       return;
     }
 
+    final pairingKey = pairingKeyController.text;
+    pairingKeyController.clear();
     try {
       final enrolled = await api.enrollDevice(
         userId: activeSession.userId,
         societyId: society.societyId,
         gateId: gate.gateId,
-        pairingKey: pairingKeyController.text,
+        pairingKey: pairingKey,
       );
-      if (!mounted) return;
-      pairingKeyController.clear();
+      if (!_isCurrentGate(activeSession, society, gate)) return;
       setState(() {
         isOffline = api.networkOffline;
         enrolledDevice = enrolled;
         gateAuthorization = null;
         deviceStatusMessage = 'Device enrolled and stored in secure storage.';
       });
-      unawaited(_reloadQueue());
     } on GuardAuthFailure catch (failure) {
-      if (mounted) {
-        setState(() {
-          isOffline = failure.isNetworkError || api.networkOffline;
-          deviceStatusMessage = failure.message;
-        });
-      }
+      _handleGateFailure(activeSession, society, gate, failure);
+    } catch (_) {
+      if (!_isCurrentGate(activeSession, society, gate)) return;
+      setState(
+        () => deviceStatusMessage = 'Secure device storage is unavailable.',
+      );
     }
   }
 
@@ -338,21 +362,92 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
         societyId: society.societyId,
         gateId: gate.gateId,
       );
-      if (!mounted) return;
+      if (!_isCurrentGate(activeSession, society, gate)) return;
+      if (authz.assignmentId != gate.assignmentId) {
+        throw const GuardAuthFailure(
+          'Assignment changed. Refresh assigned gates.',
+          status: 403,
+        );
+      }
       setState(() {
         isOffline = api.networkOffline;
         gateAuthorization = authz;
         deviceStatusMessage =
             'Authorized at ${gate.name} (offline_admission_enabled: ${authz.offlineAdmissionEnabled}).';
       });
+      unawaited(_reloadQueue());
     } on GuardAuthFailure catch (failure) {
-      if (!mounted) return;
-      // Do not remove enrolledDevice on a generic 403; only clear on explicit reset.
+      _handleGateFailure(activeSession, society, gate, failure);
+    } catch (_) {
+      _handleGateFailure(
+        activeSession,
+        society,
+        gate,
+        const GuardAuthFailure('Secure device storage is unavailable.'),
+      );
+    }
+  }
+
+  void _handleGateFailure(
+    GuardSessionInfo activeSession,
+    GuardMembership society,
+    GateSummary gate,
+    GuardAuthFailure failure,
+  ) {
+    if (!_isCurrentGate(activeSession, society, gate)) return;
+    setState(() {
+      isOffline = failure.isNetworkError || widget.api!.networkOffline;
+      gateAuthorization = null;
+      queuedEvents = const [];
+      deviceStatusMessage = failure.message;
+      if (!widget.api!.signedIn) {
+        session = null;
+        selectedSociety = null;
+        _clearGateAndDeviceState();
+        error = failure.message;
+      }
+    });
+  }
+
+  Future<void> _checkSnapshotPolicy() async {
+    final activeSession = session;
+    final society = selectedSociety;
+    final gate = selectedGate;
+    if (activeSession == null ||
+        society == null ||
+        gate == null ||
+        gateAuthorization == null) {
+      return;
+    }
+    try {
+      final policy = await widget.api!.checkSnapshotPolicy(
+        userId: activeSession.userId,
+        societyId: society.societyId,
+        gateId: gate.gateId,
+      );
+      if (!_isCurrentGate(activeSession, society, gate)) return;
       setState(() {
-        isOffline = failure.isNetworkError || api.networkOffline;
-        gateAuthorization = null;
-        deviceStatusMessage = failure.message;
+        isOffline = false;
+        deviceStatusMessage =
+            'Online snapshot policy v${policy.policyVersion}. Offline admission remains disabled.';
       });
+    } on GuardAuthFailure catch (failure) {
+      if (failure.status == 503 &&
+          _isCurrentGate(activeSession, society, gate)) {
+        setState(
+          () => deviceStatusMessage =
+              'Snapshot signing unavailable. Offline admission remains disabled.',
+        );
+      } else {
+        _handleGateFailure(activeSession, society, gate, failure);
+      }
+    } catch (_) {
+      _handleGateFailure(
+        activeSession,
+        society,
+        gate,
+        const GuardAuthFailure('Secure device storage is unavailable.'),
+      );
     }
   }
 
@@ -367,12 +462,22 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
         api == null) {
       return;
     }
-    await api.clearEnrolledDevice(
-      userId: activeSession.userId,
-      societyId: society.societyId,
-      gateId: gate.gateId,
-    );
-    if (mounted) {
+    try {
+      await api.clearEnrolledDevice(
+        userId: activeSession.userId,
+        societyId: society.societyId,
+        gateId: gate.gateId,
+      );
+    } catch (_) {
+      _handleGateFailure(
+        activeSession,
+        society,
+        gate,
+        const GuardAuthFailure('Could not clear this device credential.'),
+      );
+      return;
+    }
+    if (_isCurrentGate(activeSession, society, gate)) {
       setState(() {
         enrolledDevice = null;
         gateAuthorization = null;
@@ -388,7 +493,6 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
       isOffline = true;
       error = null;
       policyFeedback = null;
-      boundaryStatus = null;
       session = const GuardSessionInfo(
         userId: _previewGuardUserId,
         memberships: _previewMemberships,
@@ -404,7 +508,6 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
       _clearGateAndDeviceState();
       assignedGates = previewGatesForSociety(choice.societyId);
       policyFeedback = null;
-      boundaryStatus = null;
     });
   }
 
@@ -413,7 +516,6 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
       selectedSociety = null;
       _clearGateAndDeviceState();
       policyFeedback = null;
-      boundaryStatus = null;
     });
   }
 
@@ -423,36 +525,13 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
       isOffline = false;
       error = null;
       policyFeedback = null;
-      boundaryStatus = null;
       session = null;
       selectedSociety = null;
       _clearGateAndDeviceState();
     });
   }
 
-  Future<void> _checkBoundary() async {
-    final api = widget.api;
-    final society = selectedSociety;
-    if (api == null || society == null) return;
-    try {
-      await api.verifyGuardRestriction(society.societyId);
-      if (mounted) {
-        setState(() {
-          isOffline = false;
-          boundaryStatus = 'Unexpectedly permitted non-guard society read.';
-        });
-      }
-    } on GuardAuthFailure catch (failure) {
-      if (mounted) {
-        setState(() {
-          isOffline = failure.isNetworkError || api.networkOffline;
-          boundaryStatus = failure.status == 403
-              ? 'Confirmed: server returned 403 for admin/society endpoint.'
-              : failure.message;
-        });
-      }
-    }
-  }
+  Future<void> _refreshAssignedGates() => _runAuthLoad(choice: selectedSociety);
 
   Future<void> _handleQueueEntry(ExpectedVisitor visitor) async {
     await _enqueueEvent(
@@ -478,6 +557,9 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
     required String eventType,
     required String? entryEventId,
   }) async {
+    // Live admission and submission are unavailable. Synthetic records can only
+    // enter the isolated preview queue, regardless of any backend policy value.
+    if (!previewActive || !visitor.isPreviewMock) return;
     final activeSession = session;
     final society = selectedSociety;
     final gate = selectedGate;
@@ -492,18 +574,13 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
       return;
     }
 
-    final sessionExpired =
-        widget.api != null && !previewActive && widget.api!.accessExpired;
-    // Offline admission stays disabled by default in live mode until the server
-    // returns offline_admission_enabled: true. Preview mode writes solely to the
-    // isolated preview SQLite database with QueueEventSource.preview.
-    final offlineAllowed =
-        previewActive || (gateAuthorization?.offlineAdmissionEnabled ?? false);
-
     try {
-      final db = await _ensureDb(preview: previewActive);
+      final db = await _ensureDb(preview: true);
+      if (!_isCurrentGate(activeSession, society, gate) || !previewActive) {
+        return;
+      }
       final queued = await db.enqueueGateEvent(
-        source: _activeSource,
+        source: QueueEventSource.preview,
         deviceId: deviceId,
         guardUserId: activeSession.userId,
         societyId: society.societyId,
@@ -516,24 +593,24 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
         elapsedMs: 1200,
         isApproved: visitor.isApproved,
         isPassExpired: visitor.isPassExpired,
-        sessionExpired: sessionExpired,
-        offlineAdmissionEnabled: offlineAllowed,
+        sessionExpired: false,
+        offlineAdmissionEnabled: true,
         entryEventId: entryEventId,
         qrProof: eventType == 'ENTRY' ? 'synthetic-qr-${visitor.passId}' : null,
       );
       await _reloadQueue();
-      if (mounted) {
+      if (_isCurrentGate(activeSession, society, gate) && previewActive) {
         setState(() {
           policyFeedback =
               'Queued ${queued.source.dbValue} $eventType (#${queued.deviceSeq}) locally in SQLite.';
         });
       }
     } on OfflinePolicyException catch (policyError) {
-      if (mounted) {
+      if (_isCurrentGate(activeSession, society, gate) && previewActive) {
         setState(() => policyFeedback = policyError.message);
       }
     } on DuplicateReplayException catch (dupError) {
-      if (mounted) {
+      if (_isCurrentGate(activeSession, society, gate) && previewActive) {
         setState(() => policyFeedback = dupError.message);
       }
     }
@@ -558,7 +635,10 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
     final theme = Theme.of(context);
     final isPreviewOnlyConfig = widget.api == null;
     final hasActiveGateShell =
-        !busy && session != null && selectedSociety != null && selectedGate != null;
+        !busy &&
+        session != null &&
+        selectedSociety != null &&
+        selectedGate != null;
     final pendingCount = queuedEvents
         .where((event) => event.status == QueueEventStatus.pending)
         .length;
@@ -661,7 +741,7 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
                       ConnectivityBanner(
                         isOffline: isOffline,
                         pendingCount: pendingCount,
-                        onRetry: previewActive ? null : _checkBoundary,
+                        onRetry: previewActive ? null : _refreshAssignedGates,
                       ),
                       const SizedBox(height: 14),
                       if (currentTabIndex == 0)
@@ -674,11 +754,13 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
                           gateAuthorization: gateAuthorization,
                           pairingKeyController: pairingKeyController,
                           deviceStatusMessage: deviceStatusMessage,
-                          boundaryStatus: boundaryStatus,
                           onEnrollDevice: _enrollDevice,
                           onAuthorizeGate: _authorizeGate,
+                          onCheckSnapshot: _checkSnapshotPolicy,
                           onClearDeviceKey: _clearDeviceKey,
-                          onCheckBoundary: previewActive ? null : _checkBoundary,
+                          onCheckBoundary: previewActive
+                              ? null
+                              : _refreshAssignedGates,
                           onSelectGate: (gate) {
                             if (previewActive) {
                               setState(() {
@@ -703,9 +785,11 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
                         ExpectedVisitorsView(
                           membership: selectedSociety!,
                           gate: selectedGate!,
-                          visitors: previewExpectedVisitors(
-                            selectedSociety!.societyId,
-                          ),
+                          visitors: previewActive
+                              ? previewExpectedVisitors(
+                                  selectedSociety!.societyId,
+                                )
+                              : const [],
                           queuedEvents: queuedEvents,
                           policyFeedback: policyFeedback,
                           onQueueEntry: _handleQueueEntry,
@@ -753,8 +837,9 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
                         membership: selectedSociety!,
                         gates: assignedGates,
                         isPreview: previewActive,
-                        boundaryStatus: boundaryStatus,
-                        onCheckBoundary: previewActive ? null : _checkBoundary,
+                        onCheckBoundary: previewActive
+                            ? null
+                            : _refreshAssignedGates,
                         onSelectGate: (gate) {
                           if (previewActive) {
                             setState(() {
@@ -780,7 +865,9 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
                         onPressed: previewActive
                             ? _exitPreview
                             : _submitSignInOrOut,
-                        child: Text(previewActive ? 'Exit preview' : 'Sign out'),
+                        child: Text(
+                          previewActive ? 'Exit preview' : 'Sign out',
+                        ),
                       ),
                     ] else ...[
                       if (error != null)
@@ -792,11 +879,15 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
                           ),
                         ),
                       if (session!.memberships.isEmpty)
-                        const Panel('No active society assignments', [
-                          Text(
-                            'Your account has no active society memberships. Contact your society administrator.',
-                          ),
-                        ], tagTone: StatusTone.danger)
+                        const Panel(
+                          'No active society assignments',
+                          [
+                            Text(
+                              'Your account has no active society memberships. Contact your society administrator.',
+                            ),
+                          ],
+                          tagTone: StatusTone.danger,
+                        )
                       else
                         Panel(
                           'Your societies',
@@ -806,13 +897,14 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
                             ),
                             for (final membership in session!.memberships) ...[
                               FilledButton(
-                                onPressed: () => previewActive
-                                    ? _selectPreviewSociety(membership)
-                                    : _runAuthLoad(choice: membership),
+                                onPressed: previewActive
+                                    ? () => _selectPreviewSociety(membership)
+                                    : !membership.canOperateGate
+                                    ? null
+                                    : () => _runAuthLoad(choice: membership),
                                 child: Text(membership.displaySocietyName),
                               ),
-                              if (membership.hasGrantsContext &&
-                                  !membership.canOperateGate)
+                              if (!membership.canOperateGate)
                                 const StatusPill(
                                   'Missing visitor:gate:operate grant',
                                   tone: StatusTone.warning,
@@ -833,7 +925,9 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
                         onPressed: previewActive
                             ? _exitPreview
                             : _submitSignInOrOut,
-                        child: Text(previewActive ? 'Exit preview' : 'Sign out'),
+                        child: Text(
+                          previewActive ? 'Exit preview' : 'Sign out',
+                        ),
                       ),
                     ],
                   ] else ...[
@@ -903,6 +997,8 @@ class _GuardSignInScreenState extends State<GuardSignInScreen>
                           child: Text(
                             isPreviewOnlyConfig
                                 ? 'Explore guard preview'
+                                : widget.api!.signedIn
+                                ? 'Retry session'
                                 : 'Sign in',
                           ),
                         ),

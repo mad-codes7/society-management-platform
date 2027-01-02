@@ -17,9 +17,9 @@ class GateSelectionView extends StatelessWidget {
     this.pairingKeyController,
     this.onEnrollDevice,
     this.onAuthorizeGate,
+    this.onCheckSnapshot,
     this.onClearDeviceKey,
     this.deviceStatusMessage,
-    this.boundaryStatus,
     this.onCheckBoundary,
   });
 
@@ -34,9 +34,9 @@ class GateSelectionView extends StatelessWidget {
   final VoidCallback onSwitchSociety;
   final VoidCallback? onEnrollDevice;
   final VoidCallback? onAuthorizeGate;
+  final VoidCallback? onCheckSnapshot;
   final VoidCallback? onClearDeviceKey;
   final String? deviceStatusMessage;
-  final String? boundaryStatus;
   final VoidCallback? onCheckBoundary;
 
   @override
@@ -48,28 +48,24 @@ class GateSelectionView extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 14,
       children: [
-        Panel(
-          membership.displaySocietyName,
-          [
-            SelectableText('Society ID: ${membership.societyId}'),
-            if (selectedGate != null)
-              Text(
-                'Active duty gate: ${selectedGate!.name} (${selectedGate!.code})',
-              ),
-            OutlinedButton.icon(
-              onPressed: onSwitchSociety,
-              icon: const Icon(Icons.swap_horiz),
-              label: const Text('Switch society'),
+        Panel(membership.displaySocietyName, [
+          SelectableText('Society ID: ${membership.societyId}'),
+          if (selectedGate != null)
+            Text(
+              'Active duty gate: ${selectedGate!.name} (${selectedGate!.code})',
             ),
-          ],
-          tag: 'Active scope',
-        ),
+          OutlinedButton.icon(
+            onPressed: onSwitchSociety,
+            icon: const Icon(Icons.swap_horiz),
+            label: const Text('Switch society'),
+          ),
+        ], tag: 'Active scope'),
         Panel(
           'Select duty gate',
           [
             Text(
               usesPreviewGates
-                  ? 'Provisional gate list until Phase 2 gate assignment APIs ship.'
+                  ? 'Synthetic gates for preview exercises.'
                   : 'Effective gate assignments loaded from /guard-assignments/me.',
             ),
             if (gates.isEmpty)
@@ -118,7 +114,9 @@ class GateSelectionView extends StatelessWidget {
                   label: const Text('Pair & enroll device'),
                 ),
               ] else ...[
-                SelectableText('Enrolled device ID: ${enrolledDevice!.deviceId}'),
+                SelectableText(
+                  'Enrolled device ID: ${enrolledDevice!.deviceId}',
+                ),
                 Text(
                   'Credential expires: ${enrolledDevice!.expiresAt.toUtc().toIso8601String()}',
                   style: Theme.of(context).textTheme.bodySmall,
@@ -133,6 +131,11 @@ class GateSelectionView extends StatelessWidget {
                   icon: const Icon(Icons.verified_outlined),
                   label: const Text('Authorize at gate'),
                 ),
+                if (gateAuthorization != null)
+                  OutlinedButton(
+                    onPressed: onCheckSnapshot,
+                    child: const Text('Check online snapshot policy'),
+                  ),
                 OutlinedButton.icon(
                   onPressed: onClearDeviceKey,
                   icon: const Icon(Icons.delete_outline),
@@ -154,29 +157,20 @@ class GateSelectionView extends StatelessWidget {
                 ? StatusTone.success
                 : StatusTone.warning,
           ),
-        Panel(
-          'Guard offline policy',
-          [
-            const Text(
-              '• Queue only ENTRY and EXIT for approved, unexpired passes.\n'
-              '• Respect server offline_admission_enabled policy.\n'
-              '• Never store device keys in SQLite or logs.\n'
-              '• Pending events stay linked to your guard ID across sign-out.',
+        Panel('Guard offline policy', [
+          const Text(
+            '• Queue only ENTRY and EXIT for approved, unexpired passes.\n'
+            '• Respect server offline_admission_enabled policy.\n'
+            '• Never store device keys in SQLite or logs.\n'
+            '• Pending events stay linked to your guard ID across sign-out.',
+          ),
+          if (onCheckBoundary != null)
+            OutlinedButton.icon(
+              onPressed: onCheckBoundary,
+              icon: const Icon(Icons.verified_user_outlined),
+              label: const Text('Refresh assigned gates'),
             ),
-            if (onCheckBoundary != null)
-              OutlinedButton.icon(
-                onPressed: onCheckBoundary,
-                icon: const Icon(Icons.verified_user_outlined),
-                label: const Text('Verify guard role boundary'),
-              ),
-            if (boundaryStatus != null)
-              Text(
-                boundaryStatus!,
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-          ],
-          tag: 'Policy active',
-        ),
+        ], tag: 'Offline admission disabled'),
       ],
     );
   }

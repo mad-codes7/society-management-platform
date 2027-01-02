@@ -99,58 +99,67 @@ void main() {
     });
   }
 
-  test('parses extended /auth/me society names, roles, and permissions', () async {
-    final api = GuardAuthApi(
-      _origin,
-      MockClient((req) async {
-        if (req.url.path.endsWith('/login')) return _tokenResponse('a');
-        if (req.url.path.endsWith('/me')) {
-          return _meResponse([_societyA, _societyB], includeGrants: true);
-        }
-        fail('unexpected ${req.url.path}');
-      }),
-    );
+  test(
+    'parses extended /auth/me society names, roles, and permissions',
+    () async {
+      final api = GuardAuthApi(
+        _origin,
+        MockClient((req) async {
+          if (req.url.path.endsWith('/login')) return _tokenResponse('a');
+          if (req.url.path.endsWith('/me')) {
+            return _meResponse([_societyA, _societyB], includeGrants: true);
+          }
+          fail('unexpected ${req.url.path}');
+        }),
+      );
 
-    final session = await api.login('demo.dual@example.com', 'sample-password');
-    expect(session.memberships[0].displaySocietyName, 'Amber Custom Name');
-    expect(session.memberships[0].hasGrantsContext, isTrue);
-    expect(session.memberships[0].canOperateGate, isTrue);
-    expect(session.memberships[0].roles, ['security_guard']);
-    expect(session.memberships[1].displaySocietyName, 'Indigo Custom Name');
-    expect(session.memberships[1].canOperateGate, isFalse);
-  });
+      final session = await api.login(
+        'demo.dual@example.com',
+        'sample-password',
+      );
+      expect(session.memberships[0].displaySocietyName, 'Amber Custom Name');
+      expect(session.memberships[0].hasGrantsContext, isTrue);
+      expect(session.memberships[0].canOperateGate, isTrue);
+      expect(session.memberships[0].roles, ['security_guard']);
+      expect(session.memberships[1].displaySocietyName, 'Indigo Custom Name');
+      expect(session.memberships[1].canOperateGate, isFalse);
+    },
+  );
 
-  test('serializes concurrent restore calls with single token rotation', () async {
-    var refreshCalls = 0;
-    final api = GuardAuthApi(
-      _origin,
-      MockClient((req) async {
-        switch (req.url.path) {
-          case '/api/v1/auth/refresh':
-            refreshCalls++;
-            expect(jsonDecode(req.body)['refresh_token'], 'a' * 43);
-            return _tokenResponse('b');
-          case '/api/v1/auth/me':
-            expect(req.headers['Authorization'], 'Bearer access-b');
-            return _meResponse([_societyA]);
-          case '/api/v1/auth/logout':
-            expect(jsonDecode(req.body)['refresh_token'], 'b' * 43);
-            return http.Response('', 204);
-          default:
-            fail('unexpected path ${req.url.path}');
-        }
-      }),
-    );
+  test(
+    'serializes concurrent restore calls with single token rotation',
+    () async {
+      var refreshCalls = 0;
+      final api = GuardAuthApi(
+        _origin,
+        MockClient((req) async {
+          switch (req.url.path) {
+            case '/api/v1/auth/refresh':
+              refreshCalls++;
+              expect(jsonDecode(req.body)['refresh_token'], 'a' * 43);
+              return _tokenResponse('b');
+            case '/api/v1/auth/me':
+              expect(req.headers['Authorization'], 'Bearer access-b');
+              return _meResponse([_societyA]);
+            case '/api/v1/auth/logout':
+              expect(jsonDecode(req.body)['refresh_token'], 'b' * 43);
+              return http.Response('', 204);
+            default:
+              fail('unexpected path ${req.url.path}');
+          }
+        }),
+      );
 
-    await api.storage.write(key: api.storageKey, value: 'a' * 43);
-    await Future.wait([api.restore(), api.restore()]);
+      await api.storage.write(key: api.storageKey, value: 'a' * 43);
+      await Future.wait([api.restore(), api.restore()]);
 
-    expect(refreshCalls, 1);
-    expect(await api.storage.read(key: api.storageKey), 'b' * 43);
+      expect(refreshCalls, 1);
+      expect(await api.storage.read(key: api.storageKey), 'b' * 43);
 
-    await api.logout();
-    expect(await api.restore(), isNull);
-  });
+      await api.logout();
+      expect(await api.restore(), isNull);
+    },
+  );
 
   test('consumes local refresh token before send on network loss', () async {
     var attempts = 0;
@@ -166,7 +175,11 @@ void main() {
     await expectLater(
       api.restore(),
       throwsA(
-        isA<GuardAuthFailure>().having((e) => e.isNetworkError, 'offline', true),
+        isA<GuardAuthFailure>().having(
+          (e) => e.isNetworkError,
+          'offline',
+          true,
+        ),
       ),
     );
     expect(api.networkOffline, isTrue);
@@ -214,135 +227,188 @@ void main() {
     );
   });
 
-  test('PR #20: generic 403 on authorize preserves enrolled device credential', () async {
-    var authzStatus = 200;
-    final api = GuardAuthApi(
-      _origin,
-      MockClient((req) async {
-        switch (req.url.path) {
-          case '/api/v1/auth/login':
-            return _tokenResponse('a');
-          case '/api/v1/auth/me':
-            return _meResponse([_societyA]);
-          case '/api/v1/societies/$_societyA/guard-assignments/me':
-            return http.Response(
-              jsonEncode([
-                {
-                  'assignment_id': _assignmentId,
+  test(
+    'PR #20: generic 403 on authorize preserves enrolled device credential',
+    () async {
+      var authzStatus = 200;
+      var allowOffline = false;
+      final api = GuardAuthApi(
+        _origin,
+        MockClient((req) async {
+          switch (req.url.path) {
+            case '/api/v1/auth/login':
+              return _tokenResponse('a');
+            case '/api/v1/auth/me':
+              return _meResponse([_societyA]);
+            case '/api/v1/societies/$_societyA/guard-assignments/me':
+              return http.Response(
+                jsonEncode([
+                  {
+                    'assignment_id': _assignmentId,
+                    'society_id': _societyA,
+                    'gate_id': _gateId,
+                    'membership_id': '20000000-0000-4000-8000-000000000001',
+                    'starts_at': '2026-12-25T00:00:00Z',
+                    'ends_at': null,
+                    'revoked_at': null,
+                    'status': 'ACTIVE',
+                    'gate_name': 'Amber Main Gate',
+                  },
+                ]),
+                200,
+              );
+            case '/api/v1/societies/$_societyA/gates/$_gateId/devices/enroll':
+              expect(req.headers['X-Guard-Device-Key'], 'pair-secret-123');
+              return http.Response(
+                jsonEncode({
+                  'device_id': _deviceId,
+                  'device_key': 'active-device-key-999',
+                  'expires_at': '2030-03-25T00:00:00Z',
+                }),
+                200,
+              );
+            case '/api/v1/societies/$_societyA/gates/$_gateId/authorize':
+              expect(
+                req.headers['X-Guard-Device-Key'],
+                'active-device-key-999',
+              );
+              if (authzStatus == 403) {
+                return http.Response('{"detail":"Forbidden"}', 403);
+              }
+              return http.Response(
+                jsonEncode({
+                  'user_id': _userId,
                   'society_id': _societyA,
                   'gate_id': _gateId,
-                  'membership_id': '20000000-0000-4000-8000-000000000001',
-                  'starts_at': '2026-12-25T00:00:00Z',
-                  'ends_at': null,
-                  'revoked_at': null,
-                  'status': 'ACTIVE',
-                  'gate_name': 'Amber Main Gate',
-                },
-              ]),
-              200,
-            );
-          case '/api/v1/societies/$_societyA/gates/$_gateId/devices/enroll':
-            expect(req.headers['X-Guard-Device-Key'], 'pair-secret-123');
-            return http.Response(
-              jsonEncode({
-                'device_id': _deviceId,
-                'device_key': 'active-device-key-999',
-                'expires_at': '2030-03-25T00:00:00Z',
-              }),
-              200,
-            );
-          case '/api/v1/societies/$_societyA/gates/$_gateId/authorize':
-            expect(req.headers['X-Guard-Device-Key'], 'active-device-key-999');
-            if (authzStatus == 403) {
-              return http.Response('{"detail":"Forbidden"}', 403);
-            }
-            return http.Response(
-              jsonEncode({
-                'user_id': _userId,
-                'society_id': _societyA,
-                'gate_id': _gateId,
-                'assignment_id': _assignmentId,
-                'device_id': _deviceId,
-                'offline_admission_enabled': false,
-              }),
-              200,
-            );
-          default:
-            fail('unexpected ${req.url.path}');
-        }
-      }),
-    );
+                  'assignment_id': _assignmentId,
+                  'device_id': _deviceId,
+                  'offline_admission_enabled': allowOffline,
+                }),
+                200,
+              );
+            case '/api/v1/societies/$_societyA/gates/$_gateId/offline-snapshot':
+              expect(req.method, 'POST');
+              expect(req.headers['Authorization'], 'Bearer access-a');
+              expect(
+                req.headers['X-Guard-Device-Key'],
+                'active-device-key-999',
+              );
+              return http.Response(
+                jsonEncode({
+                  'snapshot_id': _assignmentId,
+                  'snapshot': 'header.payload.signature',
+                  'server_time': 1800000000,
+                  'expires_at': 1800001800,
+                  'policy_version': 1,
+                  'upload_cutoff_seconds': 86400,
+                  'offline_admission_enabled': allowOffline,
+                }),
+                200,
+              );
+            default:
+              fail('unexpected ${req.url.path}');
+          }
+        }),
+      );
 
-    await api.login('demo.amber.guard@example.com', 'sample-password');
-    final gates = await api.fetchMyGateAssignments(_societyA);
-    expect(gates.single.name, 'Amber Main Gate');
-    expect(gates.single.isPreviewMock, isFalse);
+      final session = await api.login(
+        'demo.amber.guard@example.com',
+        'sample-password',
+      );
+      final gates = await api.fetchMyGateAssignments(
+        session.memberships.single,
+      );
+      expect(gates.single.name, 'Amber Main Gate');
+      expect(gates.single.isPreviewMock, isFalse);
 
-    final enrolled = await api.enrollDevice(
-      userId: _userId,
-      societyId: _societyA,
-      gateId: _gateId,
-      pairingKey: 'pair-secret-123',
-    );
-    expect(enrolled.deviceId, _deviceId);
-
-    final authz = await api.authorizeGate(
-      userId: _userId,
-      societyId: _societyA,
-      gateId: _gateId,
-    );
-    expect(authz.assignmentId, _assignmentId);
-    expect(authz.offlineAdmissionEnabled, isFalse);
-
-    // Generic 403 MUST NOT delete the enrolled device credential automatically.
-    authzStatus = 403;
-    await expectLater(
-      api.authorizeGate(
+      final enrolled = await api.enrollDevice(
         userId: _userId,
         societyId: _societyA,
         gateId: _gateId,
-      ),
-      throwsA(isA<GuardAuthFailure>().having((e) => e.status, 'status', 403)),
-    );
-    final retained = await api.enrolledDeviceFor(
-      userId: _userId,
-      societyId: _societyA,
-      gateId: _gateId,
-    );
-    expect(retained?.deviceId, _deviceId);
+        pairingKey: 'pair-secret-123',
+      );
+      expect(enrolled.deviceId, _deviceId);
 
-    // Explicit clear removes it.
-    await api.clearEnrolledDevice(
-      userId: _userId,
-      societyId: _societyA,
-      gateId: _gateId,
-    );
-    expect(
-      await api.enrolledDeviceFor(
+      final authz = await api.authorizeGate(
         userId: _userId,
         societyId: _societyA,
         gateId: _gateId,
-      ),
-      isNull,
-    );
-  });
+      );
+      expect(authz.assignmentId, _assignmentId);
+      expect(authz.offlineAdmissionEnabled, isFalse);
 
-  test('guard restriction check surfaces 403 for society admin route', () async {
+      Future<GateSnapshotStatus> snapshot() => api.checkSnapshotPolicy(
+        userId: _userId,
+        societyId: _societyA,
+        gateId: _gateId,
+      );
+      expect((await snapshot()).policyVersion, 1);
+      allowOffline = true;
+      await expectLater(snapshot(), throwsA(isA<GuardAuthFailure>()));
+      await expectLater(
+        api.authorizeGate(
+          userId: _userId,
+          societyId: _societyA,
+          gateId: _gateId,
+        ),
+        throwsA(isA<GuardAuthFailure>()),
+      );
+      allowOffline = false;
+
+      // Generic 403 MUST NOT delete the enrolled device credential automatically.
+      authzStatus = 403;
+      await expectLater(
+        api.authorizeGate(
+          userId: _userId,
+          societyId: _societyA,
+          gateId: _gateId,
+        ),
+        throwsA(isA<GuardAuthFailure>().having((e) => e.status, 'status', 403)),
+      );
+      final retained = await api.enrolledDeviceFor(
+        userId: _userId,
+        societyId: _societyA,
+        gateId: _gateId,
+      );
+      expect(retained?.deviceId, _deviceId);
+
+      // Explicit clear removes it.
+      await api.clearEnrolledDevice(
+        userId: _userId,
+        societyId: _societyA,
+        gateId: _gateId,
+      );
+      expect(
+        await api.enrolledDeviceFor(
+          userId: _userId,
+          societyId: _societyA,
+          gateId: _gateId,
+        ),
+        isNull,
+      );
+    },
+  );
+
+  test('society selection rejects a revoked gate grant', () async {
+    var granted = true;
     final api = GuardAuthApi(
       _origin,
       MockClient((req) async {
         if (req.url.path.endsWith('/login')) return _tokenResponse('a');
-        if (req.url.path.endsWith('/me')) return _meResponse([_societyA]);
-        if (req.url.path == '/api/v1/societies/$_societyA') {
-          return http.Response('{"detail":"Insufficient permissions."}', 403);
+        if (req.url.path.endsWith('/me')) {
+          return _meResponse([_societyA], includeGrants: granted);
         }
         fail('unexpected ${req.url.path}');
       }),
     );
-
-    await api.login('demo.amber.guard@example.com', 'sample-password');
+    final session = await api.login(
+      'demo.amber.guard@example.com',
+      'sample-password',
+    );
+    await api.verifySocietySelection(session.memberships.single);
+    granted = false;
     await expectLater(
-      api.verifyGuardRestriction(_societyA),
+      api.verifySocietySelection(session.memberships.single),
       throwsA(isA<GuardAuthFailure>().having((e) => e.status, 'status', 403)),
     );
   });

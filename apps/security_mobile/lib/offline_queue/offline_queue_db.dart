@@ -615,10 +615,7 @@ class OfflineQueueDb {
       payloads.add(event.toSyncPayload(decryptedQrProof: decryptedProof));
     }
 
-    return {
-      'device_id': deviceId,
-      'events': payloads,
-    };
+    return {'device_id': deviceId, 'events': payloads};
   }
 
   Future<void> markSyncOutcome({
@@ -637,7 +634,7 @@ class OfflineQueueDb {
     await _db.transaction((txn) async {
       final rows = await txn.query(
         'offline_gate_events',
-        columns: ['retry_count'],
+        columns: ['retry_count', 'status'],
         where:
             'event_id = ? AND event_source = ? AND guard_user_id = ? '
             'AND device_id = ? AND society_id = ? AND gate_id = ?',
@@ -651,7 +648,10 @@ class OfflineQueueDb {
         ],
         limit: 1,
       );
-      if (rows.isEmpty) return;
+      if (rows.isEmpty ||
+          rows.first['status'] != QueueEventStatus.pending.dbValue) {
+        return;
+      }
 
       final currentRetries = rows.first['retry_count']! as int;
       final purgeProof = status == QueueEventStatus.synced;

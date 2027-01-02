@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
@@ -12,6 +12,7 @@ from app.modules.auth.schemas import (
     CurrentUserResponse,
     LoginRequest,
     RefreshTokenRequest,
+    SocietyAdminDirectoryPage,
     SocietyAdminCreateRequest,
     SocietyAdminCreateResponse,
     SocietyAdminResponse,
@@ -54,6 +55,23 @@ router = APIRouter(
 
 service = AuthService()
 sessions = SessionService()
+
+
+@router.get(
+    "/societies/{society_id}/administrators",
+    response_model=SocietyAdminDirectoryPage,
+    dependencies=[Depends(require_super_admin)],
+)
+def list_society_admins(
+    society_id: UUID,
+    response: Response,
+    db: Session = Depends(get_db),
+    search: str | None = Query(default=None, min_length=1, max_length=100),
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    return service.list_society_admins(db, society_id, search, limit, offset)
 
 
 @router.post(
@@ -142,7 +160,9 @@ def logout(data: RefreshTokenRequest, db: Session = Depends(get_db)) -> Response
 
 @router.get("/me", response_model=CurrentUserResponse)
 def get_me(
+    response: Response,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> CurrentUserResponse:
+    response.headers["Cache-Control"] = "no-store"
     return service.get_current_user(db, current_user)

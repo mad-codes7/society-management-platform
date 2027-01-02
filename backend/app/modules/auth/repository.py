@@ -5,15 +5,58 @@ from typing import Optional
 from uuid import UUID
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, contains_eager
 
 from app.core.security import normalize_email
 from app.models.person import Person
+from app.models.rbac import Role, UserRole, effective_role_filters
 from app.models.society import Society
 from app.models.user import SocietyMembership, User
 
 
+def effective_membership_filters():
+    return (
+        SocietyMembership.status == "ACTIVE",
+        SocietyMembership.joined_at <= func.now(),
+        (SocietyMembership.left_at.is_(None) | (SocietyMembership.left_at > func.now())),
+    )
+
+
 class AuthRepository:
+    def list_society_admins(self, db: Session, society_id: UUID, search: str | None, limit: int, offset: int):
+        stmt = (
+            select(
+                Person.full_name.label("display_name"),
+                User.user_id,
+                User.is_active,
+                SocietyMembership.membership_id,
+                SocietyMembership.status.label("membership_status"),
+                SocietyMembership.joined_at,
+                SocietyMembership.left_at,
+                UserRole.valid_to.label("role_valid_to"),
+            )
+            .select_from(SocietyMembership)
+            .join(User, User.user_id == SocietyMembership.user_id)
+            .join(Person, Person.person_id == User.person_id)
+            .join(UserRole, UserRole.membership_id == SocietyMembership.membership_id)
+            .join(Role, Role.role_id == UserRole.role_id)
+            .join(Society, Society.society_id == SocietyMembership.society_id)
+            .where(
+                SocietyMembership.society_id == society_id,
+                Society.status == "ACTIVE",
+                User.is_active.is_(True),
+                Role.code == "society_admin",
+                *effective_membership_filters(),
+                *effective_role_filters(),
+            )
+        )
+        if search:
+            stmt = stmt.where(Person.full_name.icontains(search, autoescape=True))
+        total = db.scalar(select(func.count()).select_from(stmt.subquery()))
+        rows = db.execute(stmt.order_by(func.lower(Person.full_name), SocietyMembership.membership_id)
+                          .limit(limit).offset(offset)).mappings().all()
+        return rows, total
+
     def get_user_by_email(self, db: Session, email: str) -> Optional[User]:
         statement = select(User).where(func.lower(User.email) == normalize_email(email))
         return db.scalar(statement)
@@ -84,12 +127,11 @@ class AuthRepository:
         statement = (
             select(SocietyMembership)
             .join(Society, Society.society_id == SocietyMembership.society_id)
+            .options(contains_eager(SocietyMembership.society))
             .where(
                 SocietyMembership.user_id == user_id,
                 Society.status == "ACTIVE",
-                SocietyMembership.status == "ACTIVE",
-                SocietyMembership.joined_at <= func.now(),
-                (SocietyMembership.left_at.is_(None) | (SocietyMembership.left_at > func.now())),
+                *effective_membership_filters(),
             )
             .order_by(SocietyMembership.created_at)
         )
@@ -104,9 +146,7 @@ class AuthRepository:
         statement = select(SocietyMembership).where(
             SocietyMembership.user_id == user_id,
             SocietyMembership.society_id == society_id,
-            SocietyMembership.status == "ACTIVE",
-            SocietyMembership.joined_at <= func.now(),
-            (SocietyMembership.left_at.is_(None) | (SocietyMembership.left_at > func.now())),
+            *effective_membership_filters(),
         )
         return db.scalar(statement)
 

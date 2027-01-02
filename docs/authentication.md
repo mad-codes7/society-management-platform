@@ -24,6 +24,53 @@ Inadequate tenant or action scope uses `403` or the existing scoped `404`.
 Malformed authentication requests return a generic `422` that omits submitted
 values. Login throttling returns `429` with `Retry-After`.
 
+## Frontend authorization context
+
+`GET /api/v1/auth/me` uses the caller's bearer session and takes no user or
+society selector. A successful response has `Cache-Control: no-store`. Example
+for a synthetic tenant account
+
+```json
+{
+  "user_id": "12000000-0000-4000-8000-000000000001",
+  "email": "tenant@example.com",
+  "person_id": "12000000-0000-4000-8000-000000000002",
+  "is_super_admin": false,
+  "is_active": true,
+  "memberships": [
+    {
+      "membership_id": "12000000-0000-4000-8000-000000000003",
+      "society_id": "12000000-0000-4000-8000-000000000004",
+      "society_name": "Example Society",
+      "status": "ACTIVE",
+      "roles": ["tenant"],
+      "permissions": ["notification:read", "property:read", "resident:read", "society:read"]
+    }
+  ]
+}
+```
+
+IDs are UUID strings. Only `person_id` may be null. Memberships are limited
+to active societies and current active memberships. The added `society_name`
+is a display string. The added `roles` and `permissions` are sorted, distinct
+arrays of effective codes for that membership. An active role with no grants
+still appears. Empty arrays are valid. Both membership and role validity
+include the start and exclude the end. The platform flag is independent of
+these arrays and never generates synthetic memberships or permissions.
+
+Refresh context on sign-in, society switch, session renewal and authorization
+changes. Clear stale selections on denial. Use only the selected society's
+codes for UI guidance. FastAPI checks each protected operation and record.
+
+- Flutter Resident uses the membership's grants for navigation. Household
+  and personal record visibility comes from the scoped APIs.
+- Flutter Guard uses `visitor:gate:operate` once the gate module and its seed
+  land. Fetch the caller's assignments and authorize the enrolled device at
+  the selected gate. This profile grants no offline admission.
+- Next.js uses `is_super_admin` for platform navigation and the selected
+  membership for society controls. Use FastAPI for business data and
+  authorization. The caller profile cannot enumerate other administrators.
+
 ## Session and membership decisions
 
 - Login starts a separate session family per sign-in. Access JWTs have a
@@ -100,3 +147,47 @@ CSRF protection for mutating browser requests. Serialize rotation across workers
 sharing the portal session and save the replacement before continuing. Clear
 portal state on logout or terminal `401`. Keep backend credentials out of
 browser storage, URLs, client-side code and logs.
+
+
+## Society administrator directory
+
+**GET** `/api/v1/auth/societies/{society_id}/administrators` requires a bearer
+session for an explicit Platform Super Admin. A society administrator receives
+`403`, including in their own society. The selected society comes from the
+path. A nonexistent society returns `404`. An inactive society has no effective
+administrators and returns an empty page.
+
+The list contains active accounts with effective memberships and effective
+`society_admin` role assignments in the selected society. It returns one row
+per membership. Send optional `search` for a case-insensitive literal name
+substring between 1 and 100 characters, `limit` between 1 and 100 (default 50),
+and nonnegative `offset` (default 0). The order is name, then membership ID.
+Invalid path or query parameters return `422`. A missing or expired session
+returns `401`.
+
+Example `GET /api/v1/auth/societies/04100000-0000-4000-8000-000000000001/administrators?search=Rao&limit=20`
+response with HTTP 200
+
+```json
+{
+  "items": [{
+    "display_name": "Sonal Rao",
+    "user_id": "10000000-0000-4000-8000-000000000001",
+    "membership_id": "20000000-0000-4000-8000-000000000001",
+    "is_active": true,
+    "membership_status": "ACTIVE",
+    "joined_at": "2026-12-01T00:00:00Z",
+    "left_at": null,
+    "role_valid_to": null
+  }],
+  "total": 1,
+  "limit": 20,
+  "offset": 0
+}
+```
+
+The Admin Web Portal should call this through its authenticated server proxy.
+Use the user ID for account updates and the membership ID for membership or
+role changes. Clear the page and selection on a society switch. Keep the
+existing account and membership IDs from create responses for workflows
+involving accounts that do not yet have an effective administrator grant.

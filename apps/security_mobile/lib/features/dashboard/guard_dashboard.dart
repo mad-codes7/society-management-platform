@@ -59,8 +59,10 @@ class ExpectedVisitorsView extends StatelessWidget {
               '${membership.displaySocietyName} • ${gate.name} (${gate.code})',
               style: Theme.of(context).textTheme.bodySmall,
             ),
-            const Text(
-              'Synthetic preview records until Phase 2 visitor APIs ship.',
+            Text(
+              visitors.isEmpty
+                  ? 'Live visitor workflows and offline admission are unavailable.'
+                  : 'Synthetic preview records until visitor APIs ship.',
             ),
             for (final visitor in visitors) ...[
               const Divider(),
@@ -120,9 +122,7 @@ class ExpectedVisitorsView extends StatelessWidget {
                           onPressed: hasExited
                               ? null
                               : () => onQueueExit(visitor, entryEventId),
-                          child: Text(
-                            hasExited ? 'Exit queued' : 'Queue EXIT',
-                          ),
+                          child: Text(hasExited ? 'Exit queued' : 'Queue EXIT'),
                         ),
                     ],
                   );
@@ -130,7 +130,9 @@ class ExpectedVisitorsView extends StatelessWidget {
               ),
             ],
           ],
-          tag: 'Preview / MB-03 pending',
+          tag: visitors.isEmpty
+              ? 'Visitor integration pending'
+              : 'Preview / MB-03 pending',
           tagTone: StatusTone.warning,
         ),
       ],
@@ -236,16 +238,12 @@ class OfflineQueueView extends StatelessWidget {
           tag: '$pendingCount pending',
           tagTone: pendingCount > 0 ? StatusTone.warning : StatusTone.neutral,
         ),
-        const Panel(
-          'Replay, encryption & sign-out safety',
-          [
-            Text(
-              'Pending QR evidence is encrypted with AES-256-GCM using an OS keystore key and cleared on acknowledgement (PR #19 contract). '
-              'Preview events are isolated from operational sync batches. Signing out clears session tokens while preserving queued events under the original guard, device, society, and gate.',
-            ),
-          ],
-          tag: 'AES-GCM + SQLite',
-        ),
+        const Panel('Replay, encryption & sign-out safety', [
+          Text(
+            'Pending QR evidence is encrypted with AES-256-GCM using an OS keystore key and cleared on acknowledgement (PR #19 contract). '
+            'Preview events are isolated from operational sync batches. Signing out clears session tokens while preserving queued events under the original guard, device, society, and gate.',
+          ),
+        ], tag: 'AES-GCM + SQLite'),
       ],
     );
   }
@@ -317,26 +315,23 @@ class GuardAccountView extends StatelessWidget {
           tag: isPreview ? 'Preview' : 'Active session',
           tagTone: isPreview ? StatusTone.warning : StatusTone.success,
         ),
-        Panel(
-          'Duty controls',
-          [
-            OutlinedButton.icon(
-              onPressed: onChangeGate,
-              icon: const Icon(Icons.door_sliding_outlined),
-              label: const Text('Change gate'),
-            ),
-            OutlinedButton.icon(
-              onPressed: onSwitchSociety,
-              icon: const Icon(Icons.swap_horiz),
-              label: const Text('Switch society'),
-            ),
-            FilledButton.icon(
-              onPressed: onSignOut,
-              icon: const Icon(Icons.logout),
-              label: Text(isPreview ? 'Exit preview' : 'Sign out'),
-            ),
-          ],
-        ),
+        Panel('Duty controls', [
+          OutlinedButton.icon(
+            onPressed: onChangeGate,
+            icon: const Icon(Icons.door_sliding_outlined),
+            label: const Text('Change gate'),
+          ),
+          OutlinedButton.icon(
+            onPressed: onSwitchSociety,
+            icon: const Icon(Icons.swap_horiz),
+            label: const Text('Switch society'),
+          ),
+          FilledButton.icon(
+            onPressed: onSignOut,
+            icon: const Icon(Icons.logout),
+            label: Text(isPreview ? 'Exit preview' : 'Sign out'),
+          ),
+        ]),
       ],
     );
   }
