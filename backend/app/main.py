@@ -11,6 +11,7 @@ from app.modules.occupancy.router import router as occupancy_router
 from app.modules.rbac.router import router as rbac_router
 from app.modules.society.router import router as society_router
 from app.modules.vehicles.router import router as vehicle_router
+from app.modules.visitors.router import router as visitor_router
 
 app = FastAPI(
     title="Society Management Platform API",
@@ -29,7 +30,7 @@ app.include_router(auth_router)
 app.include_router(audit_router)
 app.include_router(rbac_router)
 app.include_router(gate_router)
-
+app.include_router(visitor_router)
 
 @app.get("/health")
 def health_check():

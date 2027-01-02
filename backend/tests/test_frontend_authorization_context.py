@@ -47,7 +47,14 @@ def test_current_membership_grants_are_scoped_and_revocable(client, db_session, 
         "society_id": str(a.society_id), "membership_id": str(first.membership_id),
         "society_name": a.name, "status": "ACTIVE",
         "roles": ["family_member", "tenant"],
-        "permissions": ["property:read", "resident:read", "society:read"],
+        "permissions": [
+            "property:read",
+            "resident:read",
+            "society:read",
+            "visitor:approve",
+            "visitor:invite",
+            "visitor:revoke",
+        ],
     }
     assert "resident:manage" in result[str(b.society_id)]["permissions"]
     tenant.status = "INACTIVE"

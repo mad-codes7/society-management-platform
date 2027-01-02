@@ -7,6 +7,14 @@ from app.models.audit import AuditLog
 from app.models.auth_session import AuthSession, LoginRateWindow, RefreshCredential
 from app.models.gate import Gate, GuardAssignment, GuardDevice
 from app.models.history import Lease, OccupancyHistory, Ownership, Vehicle
+from app.models.visitor import (
+    GateEvent,
+    Visit,
+    VisitReconciliation,
+    VisitorIdempotencyKey,
+    VisitorInvitation,
+    VisitorPass,
+)
 
 __all__ = [
     "Society",

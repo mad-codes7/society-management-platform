@@ -11,7 +11,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.core.database import SessionLocal
 from app.models.rbac import Permission, Role, RolePermission
 
-
 ROLES = [
     {
         "name": "Platform Super Admin",
@@ -140,6 +139,31 @@ PERMISSIONS = [
         "description": "Operate a gate with an effective assignment and enrolled device.",
         "module": "security",
     },
+    {
+        "code": "visitor:invite",
+        "description": "Create visitor invitations for an authorized host unit.",
+        "module": "visitor",
+    },
+    {
+        "code": "visitor:approve",
+        "description": "Approve visitor invitations for an authorized host unit.",
+        "module": "visitor",
+    },
+    {
+        "code": "visitor:revoke",
+        "description": "Cancel visitor invitations or revoke active visitor passes.",
+        "module": "visitor",
+    },
+    {
+        "code": "visitor:audit:read",
+        "description": "Read society-wide visitor and gate event audit history.",
+        "module": "visitor",
+    },
+    {
+        "code": "visitor:reconcile",
+        "description": "Reconcile conflicted or incomplete visitor gate events.",
+        "module": "visitor",
+    },
 ]
 
 
@@ -157,6 +181,7 @@ ROLE_PERMISSIONS = {
         "resident:read", "resident:manage",
         "audit:read",
         "security:gate:read", "security:gate:manage", "security:guard:assign", "security:device:manage",
+        "visitor:invite", "visitor:approve", "visitor:revoke", "visitor:audit:read", "visitor:reconcile",
     ],
     "Chairman/Secretary": ["society:read", "property:read", "resident:read", "audit:read"],
     "Treasurer/Accountant": ["society:read"],
@@ -164,13 +189,22 @@ ROLE_PERMISSIONS = {
     "Security Supervisor": [
         "society:read", "property:read",
         "security:gate:read", "security:gate:manage", "security:guard:assign", "security:device:manage",
+        "visitor:revoke", "visitor:audit:read", "visitor:reconcile",
     ],
     "Security Guard": ["society:read", "visitor:gate:operate"],
-    "Owner/Resident": ["society:read", "property:read", "resident:read"],
-    "Tenant": ["society:read", "property:read", "resident:read"],
+    "Owner/Resident": [
+        "society:read", "property:read", "resident:read",
+        "visitor:invite", "visitor:approve", "visitor:revoke",
+    ],
+    "Tenant": [
+        "society:read", "property:read", "resident:read",
+        "visitor:invite", "visitor:approve", "visitor:revoke",
+    ],
     "Family Member": ["society:read", "resident:read"],
     "Vendor": ["society:read"],
-    "Auditor/Read-only": ["society:read", "property:read", "resident:read", "audit:read"],
+    "Auditor/Read-only": [
+        "society:read", "property:read", "resident:read", "audit:read", "visitor:audit:read",
+    ],
 }
 
 
