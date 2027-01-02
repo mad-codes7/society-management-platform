@@ -11,12 +11,36 @@ from app.models.onboarding import (
     ApprovalIdempotencyKey,
     ApprovalRequest,
     OnboardingSelection,
+    ResidentInvitation,
 )
 from app.models.property import Building, Unit
 from app.models.society import Society
 
 
 class OnboardingRepository:
+    def invitation_for_redemption(self, db: Session, digest: str) -> ResidentInvitation | None:
+        return db.scalar(select(ResidentInvitation).where(
+            ResidentInvitation.credential_hash == digest,
+        ).with_for_update())
+
+    def lock_invitation(self, db: Session, society_id: UUID, invitation_id: UUID) -> ResidentInvitation | None:
+        return db.scalar(select(ResidentInvitation).where(
+            ResidentInvitation.society_id == society_id,
+            ResidentInvitation.invitation_id == invitation_id,
+        ).with_for_update())
+
+    def list_invitations(self, db: Session, society_id: UUID, limit: int, offset: int):
+        stmt = select(ResidentInvitation).where(ResidentInvitation.society_id == society_id)
+        total = db.scalar(select(func.count()).select_from(stmt.subquery()))
+        rows = db.scalars(stmt.order_by(ResidentInvitation.created_at.desc(), ResidentInvitation.invitation_id)
+                          .limit(limit).offset(offset)).all()
+        return rows, total
+
+    def invitation_unit(self, db: Session, society_id: UUID, unit_id: UUID) -> Unit | None:
+        return db.scalar(select(Unit).join(
+            Building, (Building.building_id == Unit.building_id) & (Building.society_id == Unit.society_id),
+        ).where(Unit.society_id == society_id, Unit.unit_id == unit_id, Building.status == "ACTIVE"))
+
     # --- Selections ---
 
     def find_society_by_code(self, db: Session, code: str) -> Society | None:

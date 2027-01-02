@@ -147,3 +147,47 @@ CSRF protection for mutating browser requests. Serialize rotation across workers
 sharing the portal session and save the replacement before continuing. Clear
 portal state on logout or terminal `401`. Keep backend credentials out of
 browser storage, URLs, client-side code and logs.
+
+
+## Society administrator directory
+
+**GET** `/api/v1/auth/societies/{society_id}/administrators` requires a bearer
+session for an explicit Platform Super Admin. A society administrator receives
+`403`, including in their own society. The selected society comes from the
+path. A nonexistent society returns `404`. An inactive society has no effective
+administrators and returns an empty page.
+
+The list contains active accounts with effective memberships and effective
+`society_admin` role assignments in the selected society. It returns one row
+per membership. Send optional `search` for a case-insensitive literal name
+substring between 1 and 100 characters, `limit` between 1 and 100 (default 50),
+and nonnegative `offset` (default 0). The order is name, then membership ID.
+Invalid path or query parameters return `422`. A missing or expired session
+returns `401`.
+
+Example `GET /api/v1/auth/societies/04100000-0000-4000-8000-000000000001/administrators?search=Rao&limit=20`
+response with HTTP 200
+
+```json
+{
+  "items": [{
+    "display_name": "Sonal Rao",
+    "user_id": "10000000-0000-4000-8000-000000000001",
+    "membership_id": "20000000-0000-4000-8000-000000000001",
+    "is_active": true,
+    "membership_status": "ACTIVE",
+    "joined_at": "2026-12-01T00:00:00Z",
+    "left_at": null,
+    "role_valid_to": null
+  }],
+  "total": 1,
+  "limit": 20,
+  "offset": 0
+}
+```
+
+The Admin Web Portal should call this through its authenticated server proxy.
+Use the user ID for account updates and the membership ID for membership or
+role changes. Clear the page and selection on a society switch. Keep the
+existing account and membership IDs from create responses for workflows
+involving accounts that do not yet have an effective administrator grant.

@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from secrets import token_urlsafe
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -30,10 +32,12 @@ from app.models.onboarding import (
     ApprovalIdempotencyKey,
     ApprovalRequest,
     OnboardingSelection,
+    ResidentInvitation,
 )
 from app.models.person import EmergencyContact, FamilyMember, Person, Resident
 from app.models.property import Building, Unit
 from app.models.rbac import Role, UserRole
+from app.models.society import Society
 from app.models.user import SocietyMembership, User
 from app.modules.audit.service import audit_service
 from app.modules.occupancy.schemas import OccupancyCheckIn
@@ -57,6 +61,10 @@ from app.modules.onboarding.schemas import (
     RejectRequest,
     ResolveSocietyRequest,
     ResolveSocietyResponse,
+    ResidentInvitationCreate,
+    ResidentInvitationIssued,
+    ResidentInvitationPage,
+    ResidentInvitationResponse,
     ReviewStartRequest,
     SelectionBuildingOption,
     SelectionUnitOption,
@@ -70,6 +78,7 @@ MAGIC_SIGNATURES: dict[str, tuple[bytes, ...]] = {
 }
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
 SELECTION_TTL_MINUTES = 60
+INVITATION_REFERENCE = re.compile(r"ri_[A-Za-z0-9_-]{43}")
 DOWNLOAD_URL_TTL_MINUTES = 5
 PRIVATE_STORAGE_ROOT = Path(__file__).resolve().parents[3] / ".private_storage" / "onboarding"
 
@@ -469,34 +478,148 @@ class OnboardingService:
         db.commit()
         return OnboardingRegisterResponse(user_id=user.user_id)
 
+    @staticmethod
+    def _invitation_response(row: ResidentInvitation, now: datetime) -> ResidentInvitationResponse:
+        state = (
+            "REDEEMED" if row.redeemed_at is not None else
+            "REVOKED" if row.revoked_at is not None else
+            "EXPIRED" if row.expires_at <= now else "ACTIVE"
+        )
+        return ResidentInvitationResponse(
+            invitation_id=row.invitation_id,
+            society_id=row.society_id,
+            unit_id=row.unit_id,
+            issued_by_user_id=row.issued_by_user_id,
+            created_at=row.created_at,
+            expires_at=row.expires_at,
+            redeemed_at=row.redeemed_at,
+            revoked_at=row.revoked_at,
+            status=state,
+        )
+
+    @staticmethod
+    def _require_invitation_society(db: Session, society_id: UUID) -> None:
+        society = db.get(Society, society_id)
+        if society is None or society.status != "ACTIVE":
+            raise HTTPException(404, "Active society not found.")
+
+    def issue_invitation(
+        self, db: Session, tenant: TenantContext, data: ResidentInvitationCreate,
+    ) -> ResidentInvitationIssued:
+        self._require_invitation_society(db, tenant.society_id)
+        if data.unit_id is not None and self.repo.invitation_unit(db, tenant.society_id, data.unit_id) is None:
+            raise HTTPException(404, "Unit not available in this society.")
+        now = db.execute(select(func.clock_timestamp())).scalar_one()
+        credential = "ri_" + token_urlsafe(32)
+        row = ResidentInvitation(
+            society_id=tenant.society_id,
+            unit_id=data.unit_id,
+            issued_by_user_id=tenant.user_id,
+            credential_hash=hashlib.sha256(credential.encode("ascii")).hexdigest(),
+            created_at=now,
+            expires_at=now + timedelta(hours=data.expires_in_hours),
+        )
+        db.add(row)
+        db.flush()
+        audit_service.record(
+            db, action="RESIDENT_INVITATION_ISSUED", entity_type="resident_invitation",
+            entity_id=row.invitation_id, actor_user_id=tenant.user_id, society_id=row.society_id,
+        )
+        result = ResidentInvitationIssued(
+            **self._invitation_response(row, now).model_dump(), invitation_reference=credential,
+        )
+        db.commit()
+        return result
+
+    def list_invitations(
+        self, db: Session, tenant: TenantContext, limit: int, offset: int,
+    ) -> ResidentInvitationPage:
+        self._require_invitation_society(db, tenant.society_id)
+        rows, total = self.repo.list_invitations(db, tenant.society_id, limit, offset)
+        now = db.execute(select(func.clock_timestamp())).scalar_one()
+        return ResidentInvitationPage(
+            items=[self._invitation_response(row, now) for row in rows], total=total, limit=limit, offset=offset,
+        )
+
+    def revoke_invitation(
+        self, db: Session, tenant: TenantContext, invitation_id: UUID,
+    ) -> ResidentInvitationResponse:
+        self._require_invitation_society(db, tenant.society_id)
+        row = self.repo.lock_invitation(db, tenant.society_id, invitation_id)
+        if row is None:
+            raise HTTPException(404, "Invitation not found.")
+        now = db.execute(select(func.clock_timestamp())).scalar_one()
+        if row.redeemed_at is not None or (row.revoked_at is None and row.expires_at <= now):
+            raise HTTPException(409, "Only active invitations can be revoked.")
+        if row.revoked_at is None:
+            row.revoked_at = now
+            audit_service.record(
+                db, action="RESIDENT_INVITATION_REVOKED", entity_type="resident_invitation",
+                entity_id=row.invitation_id, actor_user_id=tenant.user_id, society_id=row.society_id,
+            )
+        result = self._invitation_response(row, now)
+        db.commit()
+        return result
+
+    def _lock_redeemable_invitation(
+        self, db: Session, reference: str,
+    ) -> tuple[ResidentInvitation, Society, Unit | None, datetime]:
+        unavailable = HTTPException(404, "Invitation unavailable.")
+        if INVITATION_REFERENCE.fullmatch(reference) is None:
+            raise unavailable
+        digest = hashlib.sha256(reference.encode("ascii")).hexdigest()
+        row = self.repo.invitation_for_redemption(db, digest)
+        now = db.execute(select(func.clock_timestamp())).scalar_one()
+        if row is None or row.revoked_at is not None or row.redeemed_at is not None or row.expires_at <= now:
+            raise unavailable
+        society = db.get(Society, row.society_id)
+        if society is None or society.status != "ACTIVE":
+            raise unavailable
+        unit = None
+        if row.unit_id is not None:
+            unit = self.repo.invitation_unit(db, row.society_id, row.unit_id)
+            if unit is None:
+                raise unavailable
+        return row, society, unit, now
+
     def resolve_society(
         self, db: Session, user: User, data: ResolveSocietyRequest
     ) -> ResolveSocietyResponse:
-        code = (data.society_code or data.invitation_reference or "").strip()
-        society = self.repo.find_society_by_code(db, code)
-        if society is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Society or invitation reference not found.",
+        invitation = unit = None
+        if data.invitation_reference is not None:
+            invitation, society, unit, now = self._lock_redeemable_invitation(
+                db, data.invitation_reference.get_secret_value(),
             )
+        else:
+            society = self.repo.find_society_by_code(db, (data.society_code or "").strip())
+            if society is None:
+                raise HTTPException(404, "Society not found.")
+            now = datetime.now(UTC)
 
-        expires_at = datetime.now(UTC) + timedelta(minutes=SELECTION_TTL_MINUTES)
         selection = OnboardingSelection(
             user_id=user.user_id,
             society_id=society.society_id,
-            invitation_reference=data.invitation_reference,
-            expires_at=expires_at,
+            restricted_building_id=unit.building_id if unit is not None else None,
+            restricted_unit_id=unit.unit_id if unit is not None else None,
+            expires_at=now + timedelta(minutes=SELECTION_TTL_MINUTES),
         )
         db.add(selection)
-        db.commit()
-        db.refresh(selection)
-
-        return ResolveSocietyResponse(
+        db.flush()
+        if invitation is not None:
+            invitation.selection_id = selection.selection_id
+            invitation.redeemed_at = now
+            audit_service.record(
+                db, action="RESIDENT_INVITATION_REDEEMED", entity_type="resident_invitation",
+                entity_id=invitation.invitation_id, actor_user_id=user.user_id, society_id=society.society_id,
+            )
+        result = ResolveSocietyResponse(
             selection_id=selection.selection_id,
             society_id=society.society_id,
             society_name=society.name,
             expires_at=selection.expires_at,
         )
+        db.commit()
+        return result
 
     def list_selection_buildings(
         self, db: Session, user: User, selection_id: UUID

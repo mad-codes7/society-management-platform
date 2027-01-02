@@ -19,7 +19,7 @@ from app.modules.audit.service import audit_service
 from app.modules.auth.repository import AuthRepository
 from app.modules.gates.repository import GateRepository
 from app.modules.gates.schemas import (
-    AssignmentCreate, DeviceCredentialResponse, GateCreate, GateUpdate, GuardAuthorizationResponse,
+    AssignmentCreate, DeviceCredentialResponse, EligibleGuardPage, GateCreate, GateUpdate, GuardAuthorizationResponse,
 )
 
 
@@ -54,6 +54,13 @@ class GateService:
         context = TenantContext(user.user_id, society_id, membership.membership_id)
         check_tenant_permission(db, context, GATE_OPERATE)
         return context
+
+    def list_eligible_guards(
+        self, db: Session, tenant: TenantContext, search: str | None, limit: int, offset: int,
+    ) -> EligibleGuardPage:
+        self.require_active_society(db, tenant.society_id)
+        rows, total = self.repo.list_eligible_guards(db, tenant.society_id, GATE_OPERATE, search, limit, offset)
+        return EligibleGuardPage(items=rows, total=total, limit=limit, offset=offset)
 
     def gate(self, db: Session, society_id: UUID, gate_id: UUID, *, lock: bool = False) -> Gate:
         row = self.repo.gate(db, society_id, gate_id, lock=lock)

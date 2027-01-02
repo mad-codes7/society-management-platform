@@ -413,3 +413,78 @@ Refresh the queue after a decision. After approval, Flutter calls
 - Confirm committee grants, reviewer count and the role mapping for occupants.
 - Coordinate schema revisions, submission snapshots, retry storage and permission
   seeds with the backend owner. Review the example payloads with both clients.
+
+
+## Resident invitations issued by administrators
+
+The administration routes require a bearer session with effective
+`onboarding:invite` in the path's active society. The seeded Society Admin
+role receives this permission. The existing explicit Platform Super Admin
+policy applies. After upgrading, run `python -m scripts.seed_rbac` to install
+the grant. Invitation issuance never creates an account, membership,
+resident record or role assignment.
+
+| Method and path | Request | Response |
+| --- | --- | --- |
+| `POST /api/v1/onboarding/societies/{society_id}/invitations` | JSON with optional `unit_id` and integer `expires_in_hours` from 1 to 168 (default 24) | `201` invitation metadata plus the one-time `invitation_reference` |
+| `GET /api/v1/onboarding/societies/{society_id}/invitations` | `limit` from 1 to 100 (default 50) and nonnegative `offset` (default 0) | `200` object with `items`, `total`, `limit`, and `offset`, newest first |
+| `POST /api/v1/onboarding/societies/{society_id}/invitations/{invitation_id}/revoke` | Empty body | `200` invitation metadata with `status: REVOKED`. Repeated revocation returns the original time. |
+| `POST /api/v1/onboarding/resolve-society` | Applicant bearer session and JSON with exactly one of `invitation_reference` or `society_code` | `200` applicant-bound selection with expiry |
+
+Example issue request for an invitation restricted to one unit
+
+```json
+{"unit_id":"30000000-0000-4000-8000-000000000001","expires_in_hours":24}
+```
+
+Omit `unit_id` to allow unit selection within the issuing society. The unit
+must belong to that society and be in an active building. Example issuance
+response with a placeholder for the credential
+
+```json
+{
+  "invitation_id": "40000000-0000-4000-8000-000000000001",
+  "society_id": "04100000-0000-4000-8000-000000000001",
+  "unit_id": "30000000-0000-4000-8000-000000000001",
+  "issued_by_user_id": "10000000-0000-4000-8000-000000000001",
+  "created_at": "2027-01-02T09:00:00Z",
+  "expires_at": "2027-01-03T09:00:00Z",
+  "revoked_at": null,
+  "redeemed_at": null,
+  "status": "ACTIVE",
+  "invitation_reference": "<one-time credential>"
+}
+```
+
+List items and revocation responses have the same metadata fields except
+`invitation_reference`. The server stores only a digest of the credential.
+The portal should show the credential once for secure sharing. Keep it out of
+URLs, browser persistence, telemetry and logs. Delivery is manual. The
+credential is a bearer secret and is consumed by the first signed-in applicant
+who redeems it successfully.
+
+Example applicant redemption with `{"invitation_reference":"<one-time credential>"}`
+
+```json
+{
+  "selection_id": "50000000-0000-4000-8000-000000000001",
+  "society_id": "04100000-0000-4000-8000-000000000001",
+  "society_name": "Amber Lantern Demo Society",
+  "expires_at": "2027-01-02T11:00:00Z"
+}
+```
+
+Redemption and creation of the 60-minute selection commit together. A
+unit-bound invitation restricts both building and unit lookups. The
+registration-code flow remains available via `society_code`. After redemption
+the applicant follows the usual selection, draft, KYC, submission and approval
+steps. Revocation applies to unused invitations. A redeemed invitation and
+its selection remain recorded for workflow integrity.
+
+Missing or expired sessions return `401`. Missing authorization for
+administration returns `403`. A foreign unit, foreign invitation ID or
+unavailable credential returns `404`. Redemption uses the same `404` for
+unknown, expired, revoked and previously redeemed credentials. Revoking a
+redeemed or expired invitation returns `409`. Invalid inputs and mutually
+exclusive selection fields return `422`. Refresh the invitation list after
+issuance or revocation and discard loaded rows when changing society.
