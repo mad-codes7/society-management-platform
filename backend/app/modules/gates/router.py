@@ -9,7 +9,7 @@ from app.core.dependencies import TenantContext, get_current_user
 from app.core.rbac import require_permission
 from app.models.user import User
 from app.modules.gates.schemas import (
-    AssignmentCreate, AssignmentResponse, DeviceCredentialResponse, DeviceResponse,
+    AssignmentCreate, AssignmentResponse, DeviceCredentialResponse, DeviceResponse, EligibleGuardPage,
     GateCreate, GateResponse, GateUpdate, GuardAuthorizationResponse, GuardGateOption,
 )
 from app.modules.gates.service import gate_service
@@ -59,6 +59,15 @@ def get_gate(society_id: UUID, gate_id: UUID, db: Db, tenant: GateReader):
 @router.patch("/gates/{gate_id}", response_model=GateResponse)
 def update_gate(society_id: UUID, gate_id: UUID, data: GateUpdate, db: Db, tenant: GateManager):
     return gate_service.update_gate(db, tenant, gate_id, data)
+
+
+@router.get("/guards/eligible", response_model=EligibleGuardPage)
+def list_eligible_guards(
+    db: Db, tenant: AssignmentManager, response: Response, limit: Limit = 50, offset: Offset = 0,
+    search: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    return gate_service.list_eligible_guards(db, tenant, search, limit, offset)
 
 
 @router.get("/guard-assignments/me", response_model=list[GuardGateOption])

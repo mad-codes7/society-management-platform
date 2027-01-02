@@ -52,3 +52,41 @@ Use `app.modules.gates.router.require_gate_operator` on future routes with socie
 Use `3d7ab42e91c6` as the parent of a subsequent dependent security migration when this revision lands. Reconcile ordering with any independently landed onboarding revision before merging. Gate, assignment and device writes record actor, society, action and entity in the same transaction. Credentials are excluded from audit and device list responses.
 
 Pending work includes visitor invitations, pass and snapshot signing, event synchronization and the approved offline policy. The current credential is bearer proof of possession. Device attestation or signed request proof, if required for offline operation, needs a separate contract.
+
+
+## Eligible guard directory
+
+**GET** `/api/v1/societies/{society_id}/guards/eligible` requires a bearer
+session and effective `security:guard:assign` in the requested active society.
+Explicit Platform Super Admin authority follows the existing gate management
+policy. Eligible candidates have an active account, an effective society
+membership and an effective `visitor:gate:operate` grant. The response
+contains one row per membership even when multiple grants qualify.
+
+Send optional `search` for a case-insensitive literal name substring between
+1 and 100 characters, `limit` between 1 and 100 (default 50), and nonnegative
+`offset` (default 0). Results are ordered by name, then membership ID.
+Missing or expired bearer sessions return `401`. Missing society access or
+assignment permission returns `403`. Invalid path or query values return
+`422`.
+
+Example `GET /api/v1/societies/04100000-0000-4000-8000-000000000001/guards/eligible?search=Patil`
+response with HTTP 200
+
+```json
+{
+  "items": [{
+    "display_name": "Dev Patil",
+    "user_id": "10000000-0000-4000-8000-000000000002",
+    "membership_id": "20000000-0000-4000-8000-000000000002"
+  }],
+  "total": 1,
+  "limit": 50,
+  "offset": 0
+}
+```
+
+Use `membership_id` in the existing create-assignment call. Clear search
+results and the selection when the society changes. Eligibility here is
+person and society scoped. Assignment creation rechecks eligibility, gate
+status and conflicts for the requested time range.

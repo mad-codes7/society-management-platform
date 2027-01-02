@@ -189,3 +189,12 @@ class UserRole(Base, CreatedAtMixin):
         Index("ix_user_roles_status", "status"),
         CheckConstraint("valid_to IS NULL OR valid_to > valid_from", name="ck_user_roles_valid_dates"),
     )
+
+
+def effective_role_filters():
+    return (
+        Role.is_active.is_(True),
+        UserRole.status == "ACTIVE",
+        UserRole.valid_from <= func.now(),
+        (UserRole.valid_to.is_(None) | (UserRole.valid_to > func.now())),
+    )

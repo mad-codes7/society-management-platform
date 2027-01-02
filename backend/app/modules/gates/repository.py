@@ -4,7 +4,10 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.gate import Gate, GuardAssignment, GuardDevice
+from app.models.person import Person
+from app.models.rbac import Permission, Role, RolePermission, UserRole, effective_role_filters
 from app.models.user import SocietyMembership, User
+from app.modules.auth.repository import effective_membership_filters
 
 
 class GateRepository:
@@ -40,10 +43,43 @@ class GateRepository:
     def active_guard_user(self, db: Session, society_id: UUID, membership_id: UUID) -> UUID | None:
         return db.scalar(select(SocietyMembership.user_id).join(User).where(
             SocietyMembership.society_id == society_id, SocietyMembership.membership_id == membership_id,
-            SocietyMembership.status == "ACTIVE", SocietyMembership.joined_at <= func.now(),
-            (SocietyMembership.left_at.is_(None) | (SocietyMembership.left_at > func.now())),
+            *effective_membership_filters(),
             User.is_active.is_(True),
         ))
+
+    def list_eligible_guards(
+        self, db: Session, society_id: UUID, permission: str, search: str | None, limit: int, offset: int,
+    ):
+        grant = (
+            select(UserRole.user_role_id)
+            .join(Role, Role.role_id == UserRole.role_id)
+            .join(RolePermission, RolePermission.role_id == Role.role_id)
+            .join(Permission, Permission.permission_id == RolePermission.permission_id)
+            .where(
+                UserRole.membership_id == SocietyMembership.membership_id,
+                Permission.code == permission,
+                *effective_role_filters(),
+            )
+            .exists()
+        )
+        stmt = (
+            select(Person.full_name.label("display_name"), User.user_id, SocietyMembership.membership_id)
+            .select_from(SocietyMembership)
+            .join(User, User.user_id == SocietyMembership.user_id)
+            .join(Person, Person.person_id == User.person_id)
+            .where(
+                SocietyMembership.society_id == society_id,
+                User.is_active.is_(True),
+                *effective_membership_filters(),
+                grant,
+            )
+        )
+        if search:
+            stmt = stmt.where(Person.full_name.icontains(search, autoescape=True))
+        total = db.scalar(select(func.count()).select_from(stmt.subquery()))
+        rows = db.execute(stmt.order_by(func.lower(Person.full_name), SocietyMembership.membership_id)
+                          .limit(limit).offset(offset)).mappings().all()
+        return rows, total
 
     def list_devices(
         self, db: Session, society_id: UUID, assignment_id: UUID, limit: int, offset: int,

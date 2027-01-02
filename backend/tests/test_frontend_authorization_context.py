@@ -48,6 +48,7 @@ def test_current_membership_grants_are_scoped_and_revocable(client, db_session, 
         "society_name": a.name, "status": "ACTIVE",
         "roles": ["family_member", "tenant"],
         "permissions": [
+            "notification:read",
             "property:read",
             "resident:read",
             "society:read",

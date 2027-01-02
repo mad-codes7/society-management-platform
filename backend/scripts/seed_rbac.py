@@ -80,6 +80,11 @@ ROLES = [
 # business modules are implemented.
 PERMISSIONS = [
     {
+        "code": "notification:read",
+        "description": "Read and acknowledge only the caller's own society inbox.",
+        "module": "notifications",
+    },
+    {
         "code": "society:read",
         "description": "View society information.",
         "module": "society",
@@ -164,6 +169,36 @@ PERMISSIONS = [
         "description": "Reconcile conflicted or incomplete visitor gate events.",
         "module": "visitor",
     },
+    {
+        "code": "onboarding:invite",
+        "description": "Issue, list and revoke resident invitations in the selected society.",
+        "module": "onboarding",
+    },
+    {
+        "code": "approval:read",
+        "description": "View society onboarding approval queue, details and history.",
+        "module": "approvals",
+    },
+    {
+        "code": "approval:review",
+        "description": "Start review and request corrections on onboarding applications.",
+        "module": "approvals",
+    },
+    {
+        "code": "approval:decide",
+        "description": "Approve or reject onboarding applications.",
+        "module": "approvals",
+    },
+    {
+        "code": "approval:document:read",
+        "description": "View and download onboarding supporting documents.",
+        "module": "approvals",
+    },
+    {
+        "code": "approval:document:verify",
+        "description": "Verify or reject onboarding supporting documents.",
+        "module": "approvals",
+    },
 ]
 
 
@@ -182,6 +217,8 @@ ROLE_PERMISSIONS = {
         "audit:read",
         "security:gate:read", "security:gate:manage", "security:guard:assign", "security:device:manage",
         "visitor:invite", "visitor:approve", "visitor:revoke", "visitor:audit:read", "visitor:reconcile",
+        "approval:read", "approval:review", "approval:decide", "onboarding:invite",
+        "approval:document:read", "approval:document:verify",
     ],
     "Chairman/Secretary": ["society:read", "property:read", "resident:read", "audit:read"],
     "Treasurer/Accountant": ["society:read"],
@@ -260,7 +297,8 @@ def seed_role_permissions(
     for role_name, permission_codes in ROLE_PERMISSIONS.items():
         role = roles[role_name]
 
-        for permission_code in permission_codes:
+        # Every seeded member role can access its own inbox.
+        for permission_code in [*permission_codes, "notification:read"]:
             permission = permissions[permission_code]
 
             existing = db.scalar(

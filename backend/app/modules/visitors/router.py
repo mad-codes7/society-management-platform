@@ -120,7 +120,7 @@ def revoke_pass(
 
 
 @router.post(
-    "/societies/{society_id}/gates/{gate_id}/offline-snapshot",
+    "/societies/{society_id}/gates/{gate_id}/visitor-offline-snapshot",
     response_model=OfflineSnapshotResponse,
 )
 def get_offline_snapshot(

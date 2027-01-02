@@ -151,6 +151,9 @@ def test_alembic_head_upgrades_in_isolated_schema(engine: Engine) -> None:
                 "auth_sessions",
                 "auth_refresh_credentials",
                 "auth_login_rate_windows",
+                "notifications",
+                "notification_outbox",
+                "resident_invitations",
             } <= table_names
     finally:
         if previous_pgoptions is None:

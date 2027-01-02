@@ -3,7 +3,7 @@ from hashlib import sha256
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.core.security import decode_access_token
@@ -162,7 +162,8 @@ def test_operation_rechecks_current_authority(migrated_client, migrated_db_sessi
     society, _, accounts = scenario
     path, assignment_path, pairing, admin, guard = gate_and_device(client, scenario)
     device = enroll(client, path, guard, pairing)
-    now = datetime.now(UTC)
+    # Authorization uses PostgreSQL time inside the fixture's outer transaction.
+    now = db.scalar(select(func.now()))
     user, membership, _ = accounts["guard"]
     if condition == "account":
         user.is_active = False

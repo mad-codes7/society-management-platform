@@ -219,7 +219,7 @@ def test_visitor_invitation_redeem_verify_and_gate_sync_happy_path(
 
     # Guard fetches offline snapshot
     snap = migrated_client.post(
-        f"/api/v1/societies/{sid}/gates/{gid}/offline-snapshot",
+        f"/api/v1/societies/{sid}/gates/{gid}/visitor-offline-snapshot",
         json={"device_id": did, "device_credential": dcred},
         headers=guard_headers,
     )
@@ -408,7 +408,7 @@ def test_revoked_pass_conflict_reconciliation_and_cross_society_isolation(
 
     # Snapshot includes revoked pass
     snap = migrated_client.post(
-        f"/api/v1/societies/{sid1}/gates/{gid1}/offline-snapshot",
+        f"/api/v1/societies/{sid1}/gates/{gid1}/visitor-offline-snapshot",
         json={"device_id": did1, "device_credential": dcred1},
         headers=guard1_headers,
     )
