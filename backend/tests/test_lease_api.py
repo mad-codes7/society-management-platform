@@ -40,7 +40,7 @@ def test_lease_api_uses_alembic_exclusion_constraint(engine) -> None:
             )
         )
 
-    assert revision == "ce71ab42d905"
+    assert revision == "7b8c9d0e1f2a"
     assert constraint is not None
     assert "unit_id WITH =" in constraint
     assert "daterange(lease_start, COALESCE(lease_end, 'infinity'::date), '[]'::text) WITH &&" in constraint
