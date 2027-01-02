@@ -146,6 +146,11 @@ PERMISSIONS = [
         "module": "security",
     },
     {
+        "code": "onboarding:invite",
+        "description": "Issue, list and revoke resident invitations in the selected society.",
+        "module": "onboarding",
+    },
+    {
         "code": "approval:read",
         "description": "View society onboarding approval queue, details and history.",
         "module": "approvals",
@@ -187,7 +192,7 @@ ROLE_PERMISSIONS = {
         "resident:read", "resident:manage",
         "audit:read",
         "security:gate:read", "security:gate:manage", "security:guard:assign", "security:device:manage",
-        "approval:read", "approval:review", "approval:decide",
+        "approval:read", "approval:review", "approval:decide", "onboarding:invite",
         "approval:document:read", "approval:document:verify",
     ],
     "Chairman/Secretary": ["society:read", "property:read", "resident:read", "audit:read"],

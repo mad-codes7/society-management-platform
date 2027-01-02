@@ -87,3 +87,16 @@ class GuardAuthorizationResponse(BaseModel):
     assignment_id: UUID
     device_id: UUID
     offline_admission_enabled: Literal[False] = False
+
+
+class EligibleGuard(BaseModel):
+    display_name: str
+    user_id: UUID
+    membership_id: UUID
+
+
+class EligibleGuardPage(BaseModel):
+    items: list[EligibleGuard]
+    total: int
+    limit: int
+    offset: int

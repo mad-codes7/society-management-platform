@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, model_validator
 
 RequestType = Literal["OWNER", "TENANT", "OCCUPANT"]
 ApprovalStatus = Literal[
@@ -45,7 +45,7 @@ class OnboardingRegisterResponse(BaseModel):
 
 class ResolveSocietyRequest(BaseModel):
     society_code: str | None = Field(default=None, min_length=1, max_length=50)
-    invitation_reference: str | None = Field(default=None, min_length=1, max_length=100)
+    invitation_reference: SecretStr | None = Field(default=None, min_length=1, max_length=100)
 
     @model_validator(mode="after")
     def validate_exactly_one(self) -> ResolveSocietyRequest:
@@ -59,6 +59,36 @@ class ResolveSocietyResponse(BaseModel):
     society_id: UUID
     society_name: str
     expires_at: datetime
+
+
+class ResidentInvitationCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    unit_id: UUID | None = None
+    expires_in_hours: int = Field(default=24, ge=1, le=168, strict=True)
+
+
+class ResidentInvitationResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    invitation_id: UUID
+    society_id: UUID
+    unit_id: UUID | None
+    issued_by_user_id: UUID
+    created_at: datetime
+    expires_at: datetime
+    revoked_at: datetime | None
+    redeemed_at: datetime | None
+    status: Literal["ACTIVE", "EXPIRED", "REVOKED", "REDEEMED"]
+
+
+class ResidentInvitationIssued(ResidentInvitationResponse):
+    invitation_reference: str = Field(repr=False)
+
+
+class ResidentInvitationPage(BaseModel):
+    items: list[ResidentInvitationResponse]
+    total: int
+    limit: int
+    offset: int
 
 
 class SelectionBuildingOption(BaseModel):

@@ -43,6 +43,36 @@ class OnboardingSelection(Base, TimestampMixin):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class ResidentInvitation(Base):
+    __tablename__ = "resident_invitations"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["society_id", "unit_id"], ["units.society_id", "units.unit_id"],
+            name="fk_resident_invitations_society_unit",
+        ),
+        UniqueConstraint("credential_hash", name="uq_resident_invitations_hash"),
+        UniqueConstraint("selection_id", name="uq_resident_invitations_selection"),
+        CheckConstraint("expires_at > created_at", name="ck_resident_invitations_expiry"),
+        CheckConstraint(
+            "(redeemed_at IS NULL) = (selection_id IS NULL) AND "
+            "(redeemed_at IS NULL OR revoked_at IS NULL)",
+            name="ck_resident_invitations_state",
+        ),
+        Index("ix_resident_invitations_society_list", "society_id", "created_at", "invitation_id"),
+    )
+
+    invitation_id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    society_id: Mapped[UUID] = mapped_column(ForeignKey("societies.society_id"), nullable=False)
+    unit_id: Mapped[UUID | None] = mapped_column(nullable=True)
+    issued_by_user_id: Mapped[UUID] = mapped_column(ForeignKey("users.user_id"), nullable=False)
+    credential_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    redeemed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    selection_id: Mapped[UUID | None] = mapped_column(ForeignKey("onboarding_selections.selection_id"))
+
+
 class ApprovalRequest(Base, TimestampMixin):
     __tablename__ = "approval_requests"
     __table_args__ = (

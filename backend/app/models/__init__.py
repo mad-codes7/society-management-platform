@@ -14,6 +14,7 @@ from app.models.onboarding import (
     ApprovalIdempotencyKey,
     ApprovalRequest,
     OnboardingSelection,
+    ResidentInvitation,
 )
 
 __all__ = [
@@ -47,6 +48,7 @@ __all__ = [
     "OccupancyHistory",
     "Vehicle",
     "OnboardingSelection",
+    "ResidentInvitation",
     "ApprovalRequest",
     "ApprovalDocument",
     "ApprovalHistory",

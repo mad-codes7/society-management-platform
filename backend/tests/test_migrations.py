@@ -89,7 +89,7 @@ def test_session_migration_preserves_existing_authentication_and_memberships(eng
             command.upgrade(config, "head")
             with engine.begin() as connection:
                 connection.execute(text(f'SET LOCAL search_path TO "{schema_name}"'))
-                assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "b52a1e971c04"
+                assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "ce71ab42d905"
                 account = connection.execute(text("""
                     SELECT u.email, u.password_hash, u.person_id, u.is_active,
                            m.status, r.role_id, r.user_role_id
@@ -153,6 +153,7 @@ def test_alembic_head_upgrades_in_isolated_schema(engine: Engine) -> None:
                 "auth_login_rate_windows",
                 "notifications",
                 "notification_outbox",
+                "resident_invitations",
             } <= table_names
     finally:
         if previous_pgoptions is None:
@@ -474,7 +475,7 @@ def test_legacy_unit_only_occupancy_constraint_is_replaced_on_upgrade(engine: En
             connection.execute(text(f'SET search_path TO "{schema_name}"'))
             assert connection.execute(
                 text("SELECT version_num FROM alembic_version")
-            ).scalar_one() == "b52a1e971c04"
+            ).scalar_one() == "ce71ab42d905"
             assert connection.execute(
                 text(
                     "SELECT count(*) FROM occupancy_history "

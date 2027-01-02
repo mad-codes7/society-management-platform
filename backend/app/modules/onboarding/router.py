@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, Header, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, Query, Response, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
@@ -11,6 +11,7 @@ from app.core.database import get_db
 from app.core.dependencies import TenantContext, get_current_user
 from app.core.rbac import require_permission
 from app.models.user import User
+from app.modules.auth.router import AuthRoute
 from app.modules.onboarding.schemas import (
     ApprovalDraftCreate,
     ApprovalDraftUpdate,
@@ -29,6 +30,10 @@ from app.modules.onboarding.schemas import (
     RejectRequest,
     ResolveSocietyRequest,
     ResolveSocietyResponse,
+    ResidentInvitationCreate,
+    ResidentInvitationIssued,
+    ResidentInvitationPage,
+    ResidentInvitationResponse,
     ReviewStartRequest,
     SelectionBuildingOption,
     SelectionUnitOption,
@@ -40,6 +45,7 @@ approvals_router = APIRouter(prefix="/api/v1/approvals", tags=["Approvals"])
 
 Db = Annotated[Session, Depends(get_db)]
 CurrentUser = Annotated[User, Depends(get_current_user)]
+InvitationManager = Annotated[TenantContext, Depends(require_permission("onboarding:invite"))]
 ApprovalReader = Annotated[TenantContext, Depends(require_permission("approval:read"))]
 IdempotencyKey = Annotated[str | None, Header(alias="Idempotency-Key")]
 Limit = Annotated[int, Query(ge=1, le=100)]
@@ -54,9 +60,40 @@ def register_applicant(data: OnboardingRegisterRequest, db: Db):
     return onboarding_service.register_applicant(db, data)
 
 
-@onboarding_router.post("/resolve-society", response_model=ResolveSocietyResponse)
-def resolve_society(data: ResolveSocietyRequest, db: Db, user: CurrentUser):
+def resolve_society(data: ResolveSocietyRequest, db: Db, user: CurrentUser, response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
     return onboarding_service.resolve_society(db, user, data)
+
+
+# Keep validation errors from echoing submitted invitation credentials.
+onboarding_router.add_api_route(
+    "/resolve-society", resolve_society, methods=["POST"],
+    response_model=ResolveSocietyResponse, route_class_override=AuthRoute,
+)
+
+
+@onboarding_router.post(
+    "/societies/{society_id}/invitations", response_model=ResidentInvitationIssued, status_code=201,
+)
+def issue_resident_invitation(data: ResidentInvitationCreate, db: Db, tenant: InvitationManager, response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+    return onboarding_service.issue_invitation(db, tenant, data)
+
+
+@onboarding_router.get("/societies/{society_id}/invitations", response_model=ResidentInvitationPage)
+def list_resident_invitations(
+    db: Db, tenant: InvitationManager, response: Response, limit: Limit = 50, offset: Offset = 0,
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    return onboarding_service.list_invitations(db, tenant, limit, offset)
+
+
+@onboarding_router.post(
+    "/societies/{society_id}/invitations/{invitation_id}/revoke", response_model=ResidentInvitationResponse,
+)
+def revoke_resident_invitation(invitation_id: UUID, db: Db, tenant: InvitationManager, response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+    return onboarding_service.revoke_invitation(db, tenant, invitation_id)
 
 
 @onboarding_router.get("/selections/{selection_id}/buildings", response_model=list[SelectionBuildingOption])
